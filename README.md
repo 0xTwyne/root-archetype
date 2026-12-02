@@ -4,7 +4,7 @@ A lean, project-agnostic archetype for creating governed multi-repo workspaces w
 
 ## How It Works
 
-1. **Clone this archetype** and run `./init-project.sh <project-name>` (interactive prompt asks **solo vs. team** mode, or pass `--solo` / `--team`)
+1. **Clone this archetype** and run `./init-project.sh <project-name>` (interactive prompt asks **team vs. solo** mode — defaults to `team` — or pass `--team` / `--solo`)
 2. **A knowledge repo is created automatically** at `repos/<name>-knowledge/` for progress logs, handoffs, research notes, and compiled wiki articles
 3. **Register child repos** under `repos/` with `scripts/repos/register-repo.sh`
 4. **Every harness reads one instruction file:** `AGENTS.md` (with `CLAUDE.md -> AGENTS.md` symlink), capped under 24 KB so no harness truncates it
@@ -17,13 +17,13 @@ A lean, project-agnostic archetype for creating governed multi-repo workspaces w
 ## Quick Start
 
 ```bash
-# In-place init (asks solo vs. team when run interactively; defaults to solo non-interactively)
+# In-place init (asks team vs. solo when run interactively; defaults to team)
 git clone https://github.com/0xTwyne/root-archetype.git my-project && cd my-project
 ./init-project.sh my-project
 
 # Explicit solo or team mode + child repos + guided wizard
-./init-project.sh my-project --solo --repos "api:/path/to/api,web:/path/to/web"
-./init-project.sh my-project --team --guided
+./init-project.sh my-project --team --repos "api:/path/to/api,web:/path/to/web"
+./init-project.sh my-project --solo --guided
 
 # Copy mode (scaffold into a separate directory)
 ./init-project.sh my-project --copy-to /path/to/target
@@ -35,12 +35,12 @@ git clone https://github.com/0xTwyne/root-archetype.git my-project && cd my-proj
 scripts/repos/register-repo.sh my-lib /path/to/my-lib --purpose "shared library"
 ```
 
-### Solo vs. Team Mode
+### Team vs. Solo Mode
 
 | Mode | What You Get | Best For |
 |---|---|---|
-| **`--solo`** *(default non-interactive)* | Full safety guards, knowledge repo, wiki/handoff tooling, keystore policy, multi-session `commit-paths.sh`. No `MAINTAINERS.json` lockouts or `identities.json` alias nagging. | Solo developer or multi-session concurrent agent runs |
-| **`--team`** | Everything in solo **plus** `MAINTAINERS.json` trust-boundary enforcement (global + per-repo), `identities.json` alias canonicalization, and per-user log/note write isolation. | Multi-collaborator teams sharing one root & knowledge repo |
+| **`--team`** *(default)* | Full safety guards, knowledge repo, wiki/handoff tooling, keystore policy, multi-session `commit-paths.sh`, **plus** `MAINTAINERS.json` trust-boundary enforcement (global + per-repo), `identities.json` alias canonicalization, and per-user log/note write isolation. | Multi-collaborator teams (or projects that may add collaborators) |
+| **`--solo`** | Lean production setup: full safety guards, knowledge repo, wiki/handoff tooling, keystore policy, and `commit-paths.sh`, without `MAINTAINERS.json` lockouts or `identities.json` alias nagging. | Solo developer or single-owner multi-session workspaces |
 
 Solo projects use the same `notes/<user>/` and `logs/progress/<user>/` layout in the knowledge repo, so upgrading to team mode later requires zero directory migration.
 

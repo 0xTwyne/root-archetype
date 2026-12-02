@@ -32,6 +32,20 @@ Full policy: `docs/guides/secrets-policy.md`. Hard rules:
 - Default worker cap: `16` (override with `TEST_MAX_WORKERS`).
 - Enforced by `scripts/hooks/check_test_safety.sh`.
 
+## Subagent Fan-Out Policy (Provider-Agnostic)
+
+Applies regardless of whether an operator uses one cloud subscription, multiple providers, or local models:
+
+- **Disjoint parallelism only:** Fan out only when tasks touch disjoint files and have no data dependency. Never fan out sequential phases, tightly coupled refactors, shared mutable state, or by abstract role ("architect" / "reviewer" / "implementer").
+- **Three abstract model tiers (always set explicitly):**
+  - **Cheap / fast tier:** read-only pre-scouts (emit exact file paths + verified targets before coding), grep/discovery, boilerplate, doc/format fixes, mechanical sweeps.
+  - **Mid / default tier:** scoped implementation, bugfixes, targeted unit tests, single-module refactors.
+  - **Top / frontier tier:** coordinator planning, architecture tradeoffs, subtle cross-module root-cause debugging, final review.
+  - Operators who want concrete provider/model mappings or secondary quota pools can define them in gitignored `local/` (or harness-specific `.agents/rules/`).
+- **Bounded concurrency & turn budgets:** Treat `3–5` concurrent workers as a ceiling, not a target. Cap per-worker turns so stuck workers fail fast rather than burning quota.
+- **Anti-ceremony worker briefs:** Every worker brief should specify: (1) exact allowed file globs and forbidden paths, (2) the exact targeted verification command (never full-repo test runs), (3) *"Do not re-read root governance docs (`AGENTS.md`, `OPERATING_CONSTRAINTS.md`); do not run `git stash`, `git commit`, or `git push`"*, and (4) a short summary limit (`<= 20` lines).
+- **Single integrator & zero polling:** Wait reactively for worker completion (never `sleep`/`while` poll). The coordinator reviews diffs/results, updates handoffs, and commits via `scripts/utils/commit-paths.sh`.
+
 ## Retry Policy
 
 - Maximum 3 retries for a failing command.

@@ -18,9 +18,9 @@ usage() {
 Usage: init-project.sh <project-name> [options]
 
 Options:
-  --solo                   Lean solo / multi-session setup (no MAINTAINERS.json / identities.json)
-  --team                   Multi-collaborator setup (enables MAINTAINERS.json, identities.json, per-user isolation)
-  --mode <solo|team>       Explicit collaboration mode (if omitted interactively, prompts [y/N])
+  --team                   Multi-collaborator setup: MAINTAINERS.json, identities.json, per-user isolation (default)
+  --solo                   Lean solo / multi-session setup (omits MAINTAINERS.json and identities.json)
+  --mode <team|solo>       Explicit collaboration mode (if omitted interactively, prompts [Y/n])
   --copy-to <path>         Scaffold into target directory (default: in-place)
   --guided                 Drop .needs-init marker for interactive post-init wizard
   --repos <list>           Comma-separated child repos (name:path pairs)
@@ -62,16 +62,16 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-# Interactive prompt when collaboration mode wasn't passed explicitly
+# Interactive prompt when collaboration mode wasn't passed explicitly (defaults to team)
 if [[ -z "$COLLAB_MODE" ]]; then
   if [[ -t 0 ]]; then
-    read -r -p "Will multiple collaborators share this repo? [y/N] (N = lean solo setup; y = team scoping & MAINTAINERS.json): " _reply || _reply=""
+    read -r -p "Will multiple collaborators share this repo? [Y/n] (Y = team scoping & MAINTAINERS.json [default]; n = lean solo setup): " _reply || _reply=""
     case "${_reply,,}" in
-      y|yes) COLLAB_MODE="team" ;;
-      *)     COLLAB_MODE="solo" ;;
+      n|no) COLLAB_MODE="solo" ;;
+      *)    COLLAB_MODE="team" ;;
     esac
   else
-    COLLAB_MODE="solo"
+    COLLAB_MODE="team"
   fi
 fi
 

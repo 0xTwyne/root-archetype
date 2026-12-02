@@ -35,7 +35,7 @@ _resolve_start_user() {
 # --- Dry-run / argv mode (zero side effects) ---
 if [[ "${1:-}" == "--argv" || "${1:-}" == "--dry-run" ]]; then
   hook_resolve_log_repo "$PROJECT_DIR" 2>/dev/null || true
-  COLLAB_MODE="$(hook_collab_mode "$PROJECT_DIR" 2>/dev/null || echo solo)"
+  COLLAB_MODE="$(hook_collab_mode "$PROJECT_DIR" 2>/dev/null || echo team)"
   USER_PLAN="$(_resolve_start_user)"
   if [[ "${2:-}" == "json" ]]; then
     jq -cn \
@@ -58,7 +58,7 @@ if [[ "${1:-}" == "--argv" || "${1:-}" == "--dry-run" ]]; then
 fi
 
 hook_resolve_log_repo "$PROJECT_DIR" 2>/dev/null || true
-COLLAB_MODE="$(hook_collab_mode "$PROJECT_DIR" 2>/dev/null || echo solo)"
+COLLAB_MODE="$(hook_collab_mode "$PROJECT_DIR" 2>/dev/null || echo team)"
 
 INPUT=""
 if [[ ! -t 0 ]]; then

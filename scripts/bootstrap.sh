@@ -48,7 +48,7 @@ warn() { WARNINGS+=("$1"); WARN_COUNT=$((WARN_COUNT + 1)); }
 
 echo "=== $(basename "$ROOT_DIR") bootstrap ==="
 echo "Root: $ROOT_DIR"
-echo "Mode: $(manifest_value '.collaboration_mode' 'solo')"
+echo "Mode: $(manifest_value '.collaboration_mode' 'team')"
 echo ""
 
 # --- 1. Clone child repos ---

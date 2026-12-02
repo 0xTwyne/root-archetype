@@ -2,7 +2,7 @@
 # End-to-end spawn integrity test.
 #
 # Verifies that root-archetype creates a working, verified project across
-# --solo (default), --team, --repos, --guided, and in-place modes, and that
+# default (team), --solo, --repos, --guided, and in-place modes, and that
 # every advertised guard and knowledge tool actually works in the spawned repo.
 #
 # Usage:  bash scripts/validate/test_spawn.sh [--keep]
@@ -25,18 +25,18 @@ mkdir -p "$SANDBOX/no-gh"
 PROJ="spawntest"
 DEST="$SANDBOX/$PROJ"
 
-echo "=== spawn integrity test (solo default)"
+echo "=== spawn integrity test (default: team)"
 echo "  archetype: $ARCHETYPE_DIR"
 echo "  sandbox:   $SANDBOX"
 echo ""
 
 SPAWN_LOG="$SANDBOX/spawn.log"
 ( cd "$ARCHETYPE_DIR" && GH_CONFIG_DIR="$SANDBOX/no-gh" \
-  timeout 180 bash init-project.sh "$PROJ" --solo --copy-to "$DEST" \
-    --description "spawn integrity test" ) >"$SPAWN_LOG" 2>&1
+  timeout 180 bash init-project.sh "$PROJ" --copy-to "$DEST" \
+    --description "spawn integrity test" </dev/null ) >"$SPAWN_LOG" 2>&1
 rc=$?
-if [[ $rc -eq 0 ]]; then ok "init-project.sh --solo exits 0"
-else bad "init-project.sh --solo exits 0" "exit=$rc; see $SPAWN_LOG"; exit 1; fi
+if [[ $rc -eq 0 ]]; then ok "init-project.sh (default team) exits 0"
+else bad "init-project.sh (default team) exits 0" "exit=$rc; see $SPAWN_LOG"; exit 1; fi
 
 if grep -q "gh repo create\|Creating GitHub repo" "$SPAWN_LOG"; then
   bad "no GitHub repo created" "init tried to call gh repo create"
@@ -50,12 +50,12 @@ KNOW="repos/${PROJ}-knowledge"
 [[ -L CLAUDE.md && "$(readlink CLAUDE.md)" == "AGENTS.md" ]] \
   && ok "CLAUDE.md is a symlink to AGENTS.md" || bad "CLAUDE.md symlink" "not pointing to AGENTS.md"
 [[ ! -f AGENT.md && ! -f CODEX.md ]] && ok "legacy AGENT.md/CODEX.md absent" || bad "legacy engine docs present"
-[[ ! -f MAINTAINERS.json ]] && ok "solo mode omits MAINTAINERS.json" || bad "solo mode kept MAINTAINERS.json"
-[[ ! -f "$KNOW/identities.json" ]] && ok "solo mode omits identities.json" || bad "solo mode kept identities.json"
+[[ -f MAINTAINERS.json ]] && ok "default team mode ships MAINTAINERS.json" || bad "default team mode missing MAINTAINERS.json"
+[[ -f "$KNOW/identities.json" ]] && ok "default team mode ships identities.json" || bad "default team mode missing identities.json"
 [[ -f .github/CODEOWNERS ]] && ok ".github/CODEOWNERS present" || bad ".github/CODEOWNERS missing"
 [[ -d "$KNOW/.git" ]] && ok "knowledge repo initialized at $KNOW" || bad "knowledge repo missing"
-[[ "$(jq -r '.collaboration_mode' .archetype-manifest.json)" == "solo" ]] \
-  && ok "manifest collaboration_mode = solo" || bad "manifest collaboration_mode"
+[[ "$(jq -r '.collaboration_mode' .archetype-manifest.json)" == "team" ]] \
+  && ok "manifest collaboration_mode = team (default)" || bad "manifest collaboration_mode"
 [[ "$(jq -r '.log_repo_name' .archetype-manifest.json)" == "${PROJ}-knowledge" ]] \
   && ok "manifest log_repo_name = ${PROJ}-knowledge" || bad "manifest log_repo_name"
 [[ ! -d knowledge ]] && ok "no root knowledge/ directory" || bad "root knowledge/ exists"
@@ -207,28 +207,28 @@ bash scripts/utils/push-logs.sh >/dev/null 2>&1 || true
 [[ -z "$(git -C "$KNOW" status --porcelain)" ]] \
   && ok "push-logs.sh leaves knowledge repo clean" || bad "knowledge repo left dirty"
 
-# --- Other spawn shapes: --team, --guided, --repos, in-place ---
+# --- Other spawn shapes: --solo, --guided, --repos, in-place ---
 echo ""
 echo "  -- other spawn shapes --"
 shape() {
   local name="$1"; shift
   ( cd "$ARCHETYPE_DIR" && GH_CONFIG_DIR="$SANDBOX/no-gh" \
-    timeout 180 bash init-project.sh "$name" --copy-to "$SANDBOX/$name" "$@" ) >"$SANDBOX/$name.log" 2>&1
+    timeout 180 bash init-project.sh "$name" --copy-to "$SANDBOX/$name" "$@" </dev/null ) >"$SANDBOX/$name.log" 2>&1
 }
 
-if shape teamproj --team; then
-  ok "spawn --team exits 0"
-  [[ -f "$SANDBOX/teamproj/MAINTAINERS.json" ]] && ok "--team ships MAINTAINERS.json" || bad "--team missing MAINTAINERS.json"
-  [[ -f "$SANDBOX/teamproj/repos/teamproj-knowledge/identities.json" ]] && ok "--team ships identities.json" || bad "--team missing identities.json"
-  [[ "$(jq -r '.collaboration_mode' "$SANDBOX/teamproj/.archetype-manifest.json")" == "team" ]] \
-    && ok "--team sets collaboration_mode=team" || bad "--team manifest mode wrong"
-  ( cd "$SANDBOX/teamproj" && bash scripts/session/health_check.sh >/dev/null 2>&1 ) \
-    && ok "--team passes health_check.sh" || bad "--team failed health_check.sh"
+if shape soloproj --solo; then
+  ok "spawn --solo exits 0"
+  [[ ! -f "$SANDBOX/soloproj/MAINTAINERS.json" ]] && ok "--solo omits MAINTAINERS.json" || bad "--solo kept MAINTAINERS.json"
+  [[ ! -f "$SANDBOX/soloproj/repos/soloproj-knowledge/identities.json" ]] && ok "--solo omits identities.json" || bad "--solo kept identities.json"
+  [[ "$(jq -r '.collaboration_mode' "$SANDBOX/soloproj/.archetype-manifest.json")" == "solo" ]] \
+    && ok "--solo sets collaboration_mode=solo" || bad "--solo manifest mode wrong"
+  ( cd "$SANDBOX/soloproj" && bash scripts/session/health_check.sh >/dev/null 2>&1 ) \
+    && ok "--solo passes health_check.sh" || bad "--solo failed health_check.sh"
 else
-  bad "spawn --team exits 0" "see $SANDBOX/teamproj.log"
+  bad "spawn --solo exits 0" "see $SANDBOX/soloproj.log"
 fi
 
-if shape guidedproj --solo --guided; then
+if shape guidedproj --guided; then
   ok "spawn --guided exits 0"
   [[ -f "$SANDBOX/guidedproj/.needs-init" ]] && ok "--guided creates .needs-init" || bad "--guided missing .needs-init"
 else
@@ -238,7 +238,7 @@ fi
 CHILD="$SANDBOX/childlib"
 mkdir -p "$CHILD"
 ( cd "$CHILD" && git init -q . && git commit -q --allow-empty -m init ) >/dev/null 2>&1
-if shape reposproj --solo --repos "childlib:$CHILD"; then
+if shape reposproj --repos "childlib:$CHILD"; then
   ok "spawn --repos exits 0"
   [[ -d "$SANDBOX/reposproj/repos/childlib" ]] && ok "--repos links childlib" || bad "--repos missing childlib"
   grep -q "childlib" "$SANDBOX/reposproj/AGENTS.md" && ok "--repos adds childlib to AGENTS.md Repository Map" || bad "childlib missing from AGENTS.md"
@@ -257,14 +257,16 @@ grep -q "| childlib2 |" "$SANDBOX/reposproj/AGENTS.md" \
   && ok "post-init register-repo.sh updates AGENTS.md Repository Map" \
   || bad "post-init register-repo.sh failed to update AGENTS.md"
 
-# In-place spawn
+# In-place spawn (defaults to team)
 INPLACE="$SANDBOX/inplace"
 mkdir -p "$INPLACE"
 tar -C "$ARCHETYPE_DIR" --exclude=.git -cf - . 2>/dev/null | tar -C "$INPLACE" -xf - 2>/dev/null
 ( cd "$INPLACE" && git init -q . && git add -A && git commit -q -m base ) >/dev/null 2>&1
-if ( cd "$INPLACE" && GH_CONFIG_DIR="$SANDBOX/no-gh" timeout 180 bash init-project.sh inplaceproj --solo ) >"$SANDBOX/inplace.log" 2>&1; then
+if ( cd "$INPLACE" && GH_CONFIG_DIR="$SANDBOX/no-gh" timeout 180 bash init-project.sh inplaceproj </dev/null ) >"$SANDBOX/inplace.log" 2>&1; then
   ok "in-place spawn exits 0"
   [[ -d "$INPLACE/repos/inplaceproj-knowledge/.git" ]] && ok "in-place spawn creates knowledge repo" || bad "in-place missing knowledge repo"
+  [[ "$(jq -r '.collaboration_mode' "$INPLACE/.archetype-manifest.json")" == "team" ]] \
+    && ok "in-place defaults to team mode" || bad "in-place mode wrong"
   ( cd "$INPLACE" && bash scripts/session/health_check.sh >/dev/null 2>&1 ) && ok "in-place passes health_check.sh" || bad "in-place failed health_check.sh"
 else
   bad "in-place spawn exits 0" "see $SANDBOX/inplace.log"

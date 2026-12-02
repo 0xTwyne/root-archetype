@@ -18,7 +18,11 @@ Umbrella governance repository for cross-repo coordination, safety guards, and s
 - **Act, don't defer.** The default is to complete the work. Before deferring or listing an "open item", name in one sentence the specific decision only the operator can make or the external blocker you are waiting on. Find a bug → fix it. Find a gap → close it.
 - **Keep sessions lean.** Cost scales with `context size × turn count`. Checkpoint and rotate to a fresh session rather than letting a single session grow unbounded.
 - **Never poll in a loop** (`sleep` / `while` / `until`). Run one blocking command or use background notifications.
-- **Route subagents cheaply and cleanly.** Pass an explicit model and effort (cheapest capable first — never spend a frontier model on grep, clerical edits, or log reading). Scope each worker to explicit files and tell it to go straight to target code/tests without re-reading governance docs.
+- **Route subagents cheaply and cleanly (basic fan-out policy):**
+  - Fan out **only** for genuinely independent work on **disjoint file surfaces** — never sequential phases, shared mutable state, or by abstract role.
+  - Set model and effort explicitly using three vendor-neutral tiers: **cheap/fast** (scouts, grep, boilerplate, doc/log checks), **mid/default** (scoped edits, bugfixes, targeted tests), **top/frontier** (coordination, architecture, subtle debugging, review). Map concrete models or local endpoints in gitignored `local/` if desired.
+  - Cap concurrent workers (`<= 3–5` is a ceiling, not a floor) and cap worker turns. Give every worker exact allowed paths, a targeted test command, an anti-ceremony instruction (skip re-reading governance docs; do not run `git stash`/`commit`/`push`), and a concise reply cap (`<= 20` lines).
+  - Main thread reviews, integrates, ticks handoffs, and commits via `commit-paths.sh`. Full policy: `agents/shared/OPERATING_CONSTRAINTS.md`.
 - **Prefer a deterministic script to a prose rule.** If a check or workflow can be scripted, script it and run it.
 - **Checkpoint vs. wrap-up:** Use `bash scripts/utils/checkpoint.sh "<summary>"` for fast mid-session progress checkpoints. Run full `/wrap-up` only when the operator invokes it or at session close.
 
