@@ -26,11 +26,6 @@ set -euo pipefail
 # Script output paths remain the agent's responsibility. That gap is stated in
 # agents/shared/OPERATING_CONSTRAINTS.md rather than papered over.
 
-# --- CWD guard: silently skip if not in the project ---
-if [[ ! -f "scripts/hooks/check_clone_destination.sh" ]]; then
-    exit 0
-fi
-
 _LIB="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 _ROOT="$_LIB"
 while [[ "$_ROOT" != "/" && ! -f "$_ROOT/scripts/lib/cr-safe-jq.sh" ]]; do
@@ -41,7 +36,8 @@ done
 # shellcheck source=scripts/hooks/lib/path-forms.sh
 source "$_LIB/lib/path-forms.sh"
 
-PROJECT_DIR="${CLAUDE_PROJECT_DIR:-$(pwd)}"
+# CWD-independent project root: works even when Claude's CWD is inside repos/<child>/
+PROJECT_DIR="${CLAUDE_PROJECT_DIR:-$(cd -- "$_LIB/../.." && pwd)}"
 
 # Destinations permitted outside the project. The per-session scratchpad is the
 # harness's own sanctioned temp area and is a legitimate place for a throwaway

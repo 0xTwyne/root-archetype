@@ -27,7 +27,7 @@ Never change what the code does — only how it does it. All original features, 
 - **Clarity over brevity** — explicit code beats dense one-liners
 
 ### Project-specific standards
-Follow the target project's CLAUDE.md for language-specific conventions (import style, function declarations, type annotations, error handling). Do not impose conventions from other projects.
+Follow the target project's `AGENTS.md` / `CLAUDE.md` for language-specific conventions (import style, function declarations, type annotations, error handling). Do not impose conventions from other projects.
 
 ### Balance
 Avoid over-simplification that creates:

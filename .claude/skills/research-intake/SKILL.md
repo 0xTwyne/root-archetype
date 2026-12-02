@@ -1,89 +1,57 @@
 ---
 name: research-intake
-description: Ingest external sources into structured knowledge base. Use when user provides research material, URLs, papers, or says "research intake", "ingest this", "add to knowledge base". Do NOT use for querying existing knowledge (use project-wiki instead).
+description: Ingest high-signal external research (papers, repos, articles, benchmarks) into the knowledge repo when tied to a concrete project question. Use when user says "research intake", "ingest this", or provides external links to archive. Do NOT use for querying existing knowledge (use project-wiki) or speculative bulk crawling.
 ---
 
 # Research Intake
 
-Ingest external sources into the project's structured knowledge base.
+Capture high-signal external sources in the knowledge repository without turning research into an unbounded markdown backlog.
 
-Use when:
+## Scope & Anti-Bloat Discipline
 
-- User provides research material, URLs, papers, or articles
-- User says "research intake", "ingest this", "add to knowledge base"
-- Incorporating findings from external benchmarks or experiments
+- **Tie every intake to a concrete project question or hypothesis.** Before authoring a long deep-dive, ask whether a short empirical spike (<1–2 hours) would answer the question faster than more reading.
+- **No recursive literature sweeps by default.** Ingest the provided source(s) only; do not recursively expand citations unless the operator explicitly asks.
+- **Do not create placeholder handoffs just to clear a checklist.** Only open a handoff if concrete work is actually scheduled.
 
-Do not use when:
+## Where to Write
 
-- Querying existing knowledge (use project-wiki)
-- Writing or editing application code
-- Working on handoffs or session management
+Resolve `LOG_REPO` from `.archetype-manifest.json` (`log_repo_name` → `repos/<name>`):
 
-## Where to write
-
-Research intake writes to the **log repo**, not the root repo. Resolve the log
-repo path from `.archetype-manifest.json` (`log_repo_name`) via `repos/<name>`.
-
-- Deep-dives → `<log-repo>/notes/<user>/research/<slug>.md`
-- Per-user index → `<log-repo>/notes/<user>/research/intake_index.yaml`
-
-Maintainers promote research to the master database
-(`<knowledge-repo>/wiki/research/`) during master wiki compilation
-(`/project-wiki compile --master`).
-
-The knowledge repo's `wiki/research/intake_index.yaml` and `wiki/research/deep-dives/`
-are the **curated master** — only updated by maintainer promotion, not by
-individual intake. (Legacy location, pre-2026-08-29: root `knowledge/research/`.)
+- Deep-dive summary → `repos/<log_repo>/notes/<user>/research/<kebab-slug>.md`
+- Per-user index → `repos/<log_repo>/notes/<user>/research/intake_index.yaml`
+- Curated shared index (promoted during wiki review) → `repos/<log_repo>/wiki/research/intake_index.yaml`
 
 ## Workflow
 
-1. **Fetch** — Retrieve the source content (URL, file, or user-provided text)
-2. **Dedup** — Check `<log-repo>/notes/<user>/research/intake_index.yaml` for existing entries with the same URL or title. Also check the master index at `<knowledge-repo>/wiki/research/intake_index.yaml`.
-3. **Score** — Assess relevance to project using `<knowledge-repo>/wiki/taxonomy.yaml` categories
-4. **Extract** — Summarize key findings, decisions, or data points
-5. **Categorize** — Map to taxonomy categories; propose new categories if none fit
-6. **Store** — Write structured deep-dive to `<log-repo>/notes/<user>/research/<slug>.md`
-7. **Index** — Append entry to `<log-repo>/notes/<user>/research/intake_index.yaml`
+1. **Deduplicate:** check `notes/<user>/research/intake_index.yaml` and `wiki/research/intake_index.yaml` for the URL or title.
+2. **Extract:** write a concise summary (`<= 80` lines) focusing on concrete mechanisms, measured tradeoffs, and direct applicability to this project:
+   ```markdown
+   # <Title>
 
-## Deep-Dive Format
+   **Source**: <URL or citation>
+   **Ingested**: <YYYY-MM-DD>
+   **Categories**: <taxonomy categories from wiki/taxonomy.yaml>
+   **Confidence**: external
 
-```markdown
-# <Title>
+   ## Key Takeaways
+   - <Concrete finding or mechanism>
 
-**Source**: <URL or citation>
-**Ingested**: <YYYY-MM-DD>
-**Categories**: <comma-separated taxonomy categories>
-**Confidence**: <verified|inferred|external>
-
-## Summary
-
-<2-3 paragraph summary of key findings>
-
-## Key Takeaways
-
-- <Actionable finding 1>
-- <Actionable finding 2>
-
-## Relevance to Project
-
-<How this applies to current work>
-```
-
-## Index Entry Format
-
-```yaml
-- title: "<Title>"
-  source: "<URL>"
-  date: "<YYYY-MM-DD>"
-  categories: [<category1>, <category2>]
-  deep_dive: "<slug>.md"
-  actioned: false
-```
+   ## Project Relevance & Next Step
+   <What question this informs, and the smallest concrete test or decision it enables (or "archive as reference only")>
+   ```
+3. **Index:** append to `notes/<user>/research/intake_index.yaml`:
+   ```yaml
+   - title: "<Title>"
+     source: "<URL>"
+     date: "<YYYY-MM-DD>"
+     categories: [<cat1>, <cat2>]
+     deep_dive: "<kebab-slug>.md"
+     status: reference
+   ```
+   (`status`: `reference`, `spike-planned`, `adopted`, or `rejected`.)
 
 ## Gotchas
 
-- Always check for duplicates in both the per-user index AND the master index before ingesting
-- Set `actioned: false` on new entries; the project-wiki lint pass flags un-actioned entries
-- Confidence level `external` means the finding hasn't been validated against project code
-- Deep-dive files are append-only; update the index entry rather than editing deep-dives
-- Never write directly to `<knowledge-repo>/wiki/research/` — that's the maintainer-curated master. Individual intake always goes to `<log-repo>/notes/<user>/research/`
+- Never write to root `knowledge/` — root `knowledge/` does not exist in spawned projects.
+- Mark unverified third-party claims `Confidence: external` until validated against project code.
+- Keep deep-dives concise; link to the primary source instead of paraphrasing whole papers.

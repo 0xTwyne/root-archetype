@@ -1,98 +1,98 @@
-#!/bin/bash
+#!/usr/bin/env bash
 set -euo pipefail
 
-# Generate a concrete README.md from project state
+# Generate a concrete README.md from actual project state (no hardcoded drift).
 # Usage: generate-readme.sh [--project-dir <path>]
-# Reads from .archetype-manifest.json, repos/, MAINTAINERS.json, the knowledge repo
 
-
-# CR-safe jq (Windows jq emits CRLF; the CR survives $( ) and corrupts values).
 _CRSAFE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 while [[ "$_CRSAFE" != "/" && ! -f "$_CRSAFE/scripts/lib/cr-safe-jq.sh" ]]; do
   _CRSAFE="$(dirname "$_CRSAFE")"
 done
 [[ -f "$_CRSAFE/scripts/lib/cr-safe-jq.sh" ]] && source "$_CRSAFE/scripts/lib/cr-safe-jq.sh"
 
-ROOT_DIR="$(git rev-parse --show-toplevel 2>/dev/null || echo "$(cd "$(dirname "$0")/../.." && pwd)")"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel 2>/dev/null || (cd -- "$SCRIPT_DIR/../.." && pwd))"
 
 while [[ $# -gt 0 ]]; do
-    case "$1" in
-        --project-dir) ROOT_DIR="$2"; shift 2 ;;
-        *) shift ;;
-    esac
+  case "$1" in
+    --project-dir) ROOT_DIR="${2:-}"; shift 2 ;;
+    *) shift ;;
+  esac
 done
 
 cd "$ROOT_DIR"
 
-# --- Read manifest ---
 PROJECT_NAME=""
 DESCRIPTION=""
 LOG_REPO_NAME=""
-if [[ -f .archetype-manifest.json ]] && command -v jq &>/dev/null; then
-    PROJECT_NAME="$(jq -r '.template_values.PROJECT_NAME // empty' .archetype-manifest.json 2>/dev/null || true)"
-    DESCRIPTION="$(jq -r '.template_values.description // empty' .archetype-manifest.json 2>/dev/null || true)"
-    LOG_REPO_NAME="$(jq -r '.log_repo_name // empty' .archetype-manifest.json 2>/dev/null || true)"
+COLLAB_MODE="team"
+if [[ -f .archetype-manifest.json ]] && command -v jq >/dev/null 2>&1; then
+  PROJECT_NAME="$(jq -r '.template_values.PROJECT_NAME // empty' .archetype-manifest.json 2>/dev/null || true)"
+  DESCRIPTION="$(jq -r '.template_values.description // empty' .archetype-manifest.json 2>/dev/null || true)"
+  LOG_REPO_NAME="$(jq -r '.log_repo_name // empty' .archetype-manifest.json 2>/dev/null || true)"
+  COLLAB_MODE="$(jq -r '.collaboration_mode // "team"' .archetype-manifest.json 2>/dev/null || echo team)"
 fi
 PROJECT_NAME="${PROJECT_NAME:-$(basename "$ROOT_DIR")}"
 DESCRIPTION="${DESCRIPTION:-Multi-repo governance workspace.}"
 LOG_REPO_NAME="${LOG_REPO_NAME:-${PROJECT_NAME}-knowledge}"
 
-# --- Discover registered repos ---
+# --- Registered repos table ---
 REPO_TABLE=""
-if [[ -d repos ]]; then
-    for link in repos/*/; do
-        [[ -L "${link%/}" || -d "$link" ]] || continue
-        name="$(basename "${link%/}")"
-        [[ "$name" == ".gitkeep" ]] && continue
-        target="$(readlink -f "${link%/}" 2>/dev/null || echo "${link%/}")"
-        # Detect purpose from AGENT.md repo map if available
-        purpose=""
-        if [[ -f AGENT.md ]]; then
-            purpose="$(grep -oP "\\| ${name} \\|[^|]*\\| \\K[^|]+" AGENT.md 2>/dev/null | head -1 | xargs || true)"
-        fi
-        REPO_TABLE+="| ${name} | \`${target}\` | ${purpose:-—} |"$'\n'
-    done
+if [[ -f repos/repos.json ]] && command -v jq >/dev/null 2>&1; then
+  while IFS=$'\t' read -r rname rpurpose; do
+    [[ -n "$rname" ]] || continue
+    REPO_TABLE+="| \`${rname}\` | \`repos/${rname}/\` | ${rpurpose:-—} |"$'\n'
+  done < <(jq -r '.repos[]? | "\(.name)\t\(.purpose // "")"' repos/repos.json 2>/dev/null || true)
 fi
 
-# --- Check wiki state (the compiled wiki lives in the knowledge repo) ---
-WIKI_STATUS="No wiki pages compiled yet."
-if [[ -d "repos/${LOG_REPO_NAME}/wiki" ]]; then
-    wiki_count="$(find "repos/${LOG_REPO_NAME}/wiki" -name '*.md' -not -name 'INDEX.md' -not -name 'STALENESS.md' -not -name 'README.md' -not -name 'schema.md' -not -name 'USAGE.md' 2>/dev/null | wc -l)"
-    if [[ "$wiki_count" -gt 0 ]]; then
-        WIKI_STATUS="${wiki_count} wiki page(s) compiled in \`repos/${LOG_REPO_NAME}/wiki/\`."
-    fi
-fi
-
-# --- Check knowledge repo state ---
-LOG_REPO_STATUS=""
-LOG_REPO_DIR=""
-if [[ -d "repos/${LOG_REPO_NAME}" ]]; then
-    LOG_REPO_DIR="$(cd "repos/${LOG_REPO_NAME}" && pwd -P)"
-    # `|| true` inside the substitution: under pipefail, find exiting 1 on a
-    # not-yet-created subdirectory fails the whole pipeline and set -e kills
-    # the script with no output at all (the strict-mode empty-path trap).
-    progress_count="$( { find "$LOG_REPO_DIR/logs/progress" -name '*.md' 2>/dev/null || true; } | wc -l)"
-    handoff_count="$( { find "$LOG_REPO_DIR/notes" -path '*/handoffs/*.md' 2>/dev/null || true; } | wc -l)"
-    LOG_REPO_STATUS="${progress_count} progress report(s), ${handoff_count} handoff(s)"
-fi
-
-# --- Read maintainers ---
-MAINTAINER_LIST=""
-if [[ -f MAINTAINERS.json ]] && command -v jq &>/dev/null; then
-    while IFS= read -r email; do
-        [[ -n "$email" ]] && MAINTAINER_LIST+="- ${email}"$'\n'
-    done < <(jq -r '.global_maintainers[]? // empty' MAINTAINERS.json 2>/dev/null || true)
-fi
-
-# --- Count hooks and skills ---
+# --- Dynamically inspect wired hooks from .claude/settings.json ---
 HOOK_COUNT=0
-if [[ -f .claude/settings.json ]] && command -v jq &>/dev/null; then
-    HOOK_COUNT="$(jq '[.hooks[] | .[].hooks | length] | add // 0' .claude/settings.json 2>/dev/null || echo 0)"
+HOOK_TABLE=""
+if [[ -f .claude/settings.json ]] && command -v jq >/dev/null 2>&1; then
+  HOOK_COUNT="$(jq '[.hooks[] | .[].hooks | length] | add // 0' .claude/settings.json 2>/dev/null || echo 0)"
+  while IFS=$'\t' read -r ev matcher cmd; do
+    [[ -n "$cmd" ]] || continue
+    script_name="$(printf '%s' "$cmd" | grep -oE '[A-Za-z0-9_.-]+\.sh' | head -1 || echo "$cmd")"
+    HOOK_TABLE+="| \`${script_name}\` | \`${ev}\` | \`${matcher:-—}\` |"$'\n'
+  done < <(jq -r '.hooks | to_entries[] | .key as $ev | .value[] | (.matcher // "—") as $m | .hooks[] | "\($ev)\t\($m)\t\(.command)"' .claude/settings.json 2>/dev/null || true)
 fi
-OPTIONAL_HOOK_COUNT="$(find scripts/hooks -maxdepth 1 -name '*.sh' 2>/dev/null | wc -l)"
-SKILL_COUNT="$(find .claude/skills -maxdepth 2 -name 'SKILL.md' 2>/dev/null | wc -l)"
 
-# --- Generate README ---
+# --- Dynamically inspect skills from .claude/skills/ ---
+SKILL_COUNT=0
+SKILL_TABLE=""
+if [[ -d .claude/skills ]]; then
+  for smd in .claude/skills/*/SKILL.md; do
+    [[ -f "$smd" ]] || continue
+    SKILL_COUNT=$((SKILL_COUNT + 1))
+    sname="$(basename "$(dirname "$smd")")"
+    sdesc="$(grep -m1 '^description:' "$smd" | sed 's/^description:[[:space:]]*//; s/^"//; s/"$//' || echo "")"
+    if [[ "${#sdesc}" -gt 110 ]]; then sdesc="${sdesc:0:107}..."; fi
+    SKILL_TABLE+="| \`${sname}\` | ${sdesc} |"$'\n'
+  done
+fi
+
+# --- Knowledge repo stats ---
+WIKI_STATUS="No wiki pages compiled yet."
+LOG_REPO_STATUS=""
+if [[ -d "repos/${LOG_REPO_NAME}" ]]; then
+  LOG_REPO_DIR="$(cd "repos/${LOG_REPO_NAME}" && pwd -P)"
+  wiki_count="$({ find "$LOG_REPO_DIR/wiki" -name '*.md' -not -name 'INDEX.md' -not -name 'STALENESS.md' -not -name 'README.md' -not -name 'schema.md' -not -name 'USAGE.md' -not -path '*/deep-dives/*' 2>/dev/null || true; } | wc -l | tr -d ' ')"
+  [[ "$wiki_count" -gt 0 ]] && WIKI_STATUS="${wiki_count} wiki article(s) in \`repos/${LOG_REPO_NAME}/wiki/\`."
+  prog_count="$({ find "$LOG_REPO_DIR/logs/progress" -name '*.md' -not -name 'INDEX.md' 2>/dev/null || true; } | wc -l | tr -d ' ')"
+  handoff_count="$({ find "$LOG_REPO_DIR/notes" -path '*/handoffs/*.md' -not -name 'INDEX.md' 2>/dev/null || true; } | wc -l | tr -d ' ')"
+  LOG_REPO_STATUS="${prog_count} progress report(s), ${handoff_count} handoff(s)"
+fi
+
+# --- Maintainers (team mode) ---
+MAINTAINER_SECTION=""
+if [[ "$COLLAB_MODE" == "team" && -f MAINTAINERS.json ]] && command -v jq >/dev/null 2>&1; then
+  MLIST=""
+  while IFS= read -r email; do
+    [[ -n "$email" ]] && MLIST+="- ${email}"$'\n'
+  done < <(jq -r '.global_maintainers[]? // empty' MAINTAINERS.json 2>/dev/null || true)
+  MAINTAINER_SECTION=$'\n'"## Maintainers"$'\n\n'"${MLIST:-*(not yet configured)*}"
+fi
+
 cat > README.md << READMEEOF
 <!-- Generated by scripts/utils/generate-readme.sh — re-run to refresh -->
 
@@ -100,41 +100,15 @@ cat > README.md << READMEEOF
 
 ${DESCRIPTION}
 
-This is the **root governance repository** — it coordinates child repos through
-shared agent policy, hooks, knowledge management, and cross-repo workflows.
-No application code lives here.
+This is the **root governance repository** (mode: \`${COLLAB_MODE}\`). It coordinates child repos through shared agent instructions (\`AGENTS.md\` + \`CLAUDE.md\` symlink), lightweight safety guards, skills, and a dedicated knowledge repository. No application code lives here.
 
-## First-Time Setup (after cloning)
+## First-Time Setup (After Cloning)
 
-> **A fresh clone has working hooks and skills already.** \`CLAUDE.md\` /
-> \`CODEX.md\`, \`.claude/settings.json\`, \`.claude/skills/\` and
-> \`.claude/commands/\` are **tracked in git**, so cloning delivers them and a
-> later \`git pull\` delivers new skills. What a clone does *not* have is the
-> child repos under \`repos/\`, which are gitignored. Starting an
-> agent session first will *not* set this up for you.
+\`AGENTS.md\`, \`CLAUDE.md\`, and \`.claude/\` (hooks & skills) are **tracked in git** — cloning delivers them immediately. Run bootstrap once to clone child repos under \`repos/\` and install the engine-agnostic git pre-commit hook:
 
 \`\`\`bash
 bash scripts/bootstrap.sh
-\`\`\`
-
-That regenerates the engine adapters, re-clones the child repos recorded in
-\`repos/repos.json\`, rebuilds the agent registry, and verifies the result. It is
-safe to re-run. Then **restart your agent session** so the hooks in
-\`.claude/settings.json\` are loaded.
-
-Check an existing setup at any time with \`bash scripts/session/health_check.sh\`.
-
-## Getting Started
-
-\`\`\`bash
-# Start an agent session (hooks handle context loading)
-claude  # or codex
-
-# Register a new child repo (also records it in repos/repos.json)
-scripts/repos/register-repo.sh <name> <path> --purpose "description"
-
-# Sync all registered repos
-scripts/repos/sync-repos.sh
+bash scripts/session/health_check.sh
 \`\`\`
 
 ## Registered Repos
@@ -143,183 +117,46 @@ scripts/repos/sync-repos.sh
 |------|------|---------|
 ${REPO_TABLE:-| *(none yet)* | — | — |}
 
-## Structure
-
-\`\`\`
-├── AGENT.md               # Engine-neutral agent instructions (primary)
-├── MAINTAINERS.json       # Who can modify protected files
-├── HOOKS.lock             # sha256 lock over scripts/hooks/ + scripts/validate/
-├── init-project.sh        # Scaffolds a new governance root from this archetype
-├── agents/
-│   ├── shared/            # Cross-cutting policy (constraints, standards, workflows)
-│   ├── roles/             # Role overlays (6-section schema per role)
-│   └── prompt-templates/  # Optional prompt snippets copied to local/ at init
-├── .claude/               # TRACKED: settings, skills (${SKILL_COUNT}), commands
-├── .github/               # CI workflow: server-side protected-path backstop
-├── .devcontainer/         # Reproducible dev container definition
-├── scripts/
-│   ├── bootstrap.sh       # One-shot setup for a fresh clone (run this first)
-│   ├── hooks/             # Security gates, audit logging (${OPTIONAL_HOOK_COUNT} hooks)
-│   ├── validate/          # Governance validators
-│   ├── session/           # Session lifecycle
-│   ├── repos/             # Child repo management
-│   └── utils/             # Logging, analysis, generation
-├── docs/                  # Guides and design notes
-├── templates/             # Seed files copied into new knowledge repos
-├── logs/                  # Stub — actual data in the knowledge repo
-├── notes/                 # Stub — actual data in the knowledge repo
-├── repos/
-│   ├── ${LOG_REPO_NAME}/  # Knowledge repo (logs, notes, handoffs, research, compiled wiki + taxonomy)
-│   └── <child-repo>/      # Registered application repos (symlink or physical)
-├── secrets/               # Protected paths (contents gitignored)
-├── local/                 # Per-machine customization (gitignored)
-└── tmp/                   # Shared scratch — working files go HERE, not outside the tree
+Register additional repos with:
+\`\`\`bash
+scripts/repos/register-repo.sh <name> <path> --purpose "description"
+scripts/repos/sync-repos.sh --pull
 \`\`\`
 
-> **Note**: \`AGENT.md\`, \`CLAUDE.md\`, \`CODEX.md\` and \`.claude/\` are all
-> tracked in git — there is no generated engine layer. The old arrangement
-> (engine files generated at init, gitignored) meant a skill committed to git
-> reached nobody who had already initialized; do not reintroduce it.
+## Knowledge Repo (\`repos/${LOG_REPO_NAME}/\`)
 
-Scratch work goes in **\`tmp/\`** — tracked as an empty directory, contents
-gitignored. It is deliberately inside the tree: a sibling directory next to the
-root clone is invisible to every other session and to the wrap-up survey, which
-only walks \`.\` and \`repos/*/\`. Being ignored also means \`git add -A\` cannot
-sweep it into a session PR. Nothing in \`tmp/\` survives a clean checkout; use
-\`local/notes/\` for personal material that should persist.
-
-## Knowledge Repo
-
-Session logs, notes, handoffs, and the compiled wiki live in a dedicated
-**knowledge repo** at \`repos/${LOG_REPO_NAME}/\` (the \`log_repo_name\` in
-\`.archetype-manifest.json\`). This is a separate git
-repository with no branch protections — all team members can push logs freely,
-even when the root repo has required reviews or CI gates.
-
-| Directory | Contents |
-|-----------|----------|
-| \`logs/audit/<user>/\` | Per-user audit trails |
-| \`logs/progress/<user>/\` | Daily session progress reports |
-| \`logs/agent_audit.log\` | Append-only audit trail (JSONL) |
-| \`notes/<user>/handoffs/\` | Work tracking documents (active/completed) |
-| \`notes/<user>/research/\` | Per-member research intake (promoted to master by maintainers) |
-| \`notes/<user>/facts.md\` | Cross-session facts cache |
-| \`wiki/<user>/\` | Per-member wiki compilations |
-
-$(if [[ -n "$LOG_REPO_STATUS" ]]; then echo "Current state: ${LOG_REPO_STATUS}."; else echo "Knowledge repo not yet populated."; fi)
-
-## Hooks
-
-Hooks enforce policy during agent sessions. ${HOOK_COUNT} hooks are wired by default:
-
-| Hook | Trigger | Purpose |
-|------|---------|---------|
-| \`session-start.sh\` | SessionStart | Resolve user, branch, load context |
-| \`session-end.sh\` | SessionEnd | Write progress, push to knowledge repo |
-| \`check_secrets_read.sh\` | PreToolUse (Read) | Block reads of protected paths |
-| \`check_filesystem_path.sh\` | PreToolUse (Write) | Prevent writes outside project |
-| \`post-tool-use-audit.sh\` | PostToolUse | Append-only audit trail |
-| \`check_clone_destination.sh\` | PreToolUse (Bash) | Block clones/worktrees landing outside the project |
-
-Additional hooks available in \`scripts/hooks/\`. Enable via \`.claude/settings.json\`
-or the init wizard. All hook commands use the \`\${CLAUDE_PROJECT_DIR:-.}/\` prefix
-for reliable path resolution. See \`scripts/hooks/README.md\`.
-
-## Skills
-
-${SKILL_COUNT} skills available at \`.claude/skills/{name}/SKILL.md\` — that file
-is the skill, tracked in git. No wrapper layer, no generation step.
-
-| Skill | Trigger |
-|-------|---------|
-| \`project-wiki\` | "lint KB", "compile wiki", "what do we know about X" |
-| \`research-intake\` | "research intake", "ingest this" |
-| \`safe-commit\` | "safe commit", "commit with checks" |
-| \`simplify\` | "simplify", "review code", "clean up" |
-| \`new-skill\` | "create a skill", "scaffold skill" |
-| \`new-handoff\` | "new handoff", "track work item" |
-| \`init-wizard\` | Automatic when \`.needs-init\` exists |
-| \`wrap-up\` | "wrap up", mid-session save, checkpoint progress |
-
-## Prompt Templates
-
-\`init-project.sh\` copies reusable brevity prompt templates from
-\`agents/prompt-templates/brevity/\` into \`local/prompt-templates/brevity/\`.
-The tracked copies are project-agnostic source material; the local copies are
-safe to tailor to a team's models, roles, and scoring rubrics without creating
-repo churn.
-
-## Knowledge Management
-
-Everyone produces into the knowledge repo — notes, progress reports, research
-intake — and the compile step distils those per-user streams into the shared
-wiki **in the same repo**. Nothing is compiled into the root repo: the wiki is
-data, and data lives where every team member can push.
-
-\`\`\`
- repos/${LOG_REPO_NAME}/ (any team member)
-┌─────────────────────────────┐
-│ notes/<user>/handoffs/      │
-│ notes/<user>/plans/         │──┐
-│ notes/<user>/research/      │  │
-│ logs/progress/<user>/       │  │
-└─────────────────────────────┘  │
-                                 v
-              ┌───────────────────────┐
-              │ /project-wiki compile │
-              └──────────┬────────────┘
-                         v
-┌─────────────────────────────┐
-│ wiki/                       │  compiled articles + INDEX.md + STALENESS.md
-│ (same repo, shared by all)  │  categories from wiki/taxonomy.yaml (same repo)
-└─────────────────────────────┘
-\`\`\`
-
-${WIKI_STATUS}
-
-- **Write to**: \`<knowledge-repo>/notes/<username>/\`, \`<knowledge-repo>/logs/progress/<username>/\`
-- **Research intake**: \`/research-intake\` → \`<knowledge-repo>/notes/<username>/research/\`
-- **Compile**: \`/project-wiki compile\` → \`<knowledge-repo>/wiki/\` (never the root repo)
-
-## Child Repo Management
-
-The root repo governs child repos hierarchically. Shared policy, roles, and
-knowledge flow downward. Each child repo stays self-contained — the root adds
-cross-repo awareness, not coupling.
-
-\`\`\`
-        ┌─────────────────────────┐
-        │     ${PROJECT_NAME}      │
-        │  shared policy & roles   │
-        │  repos/<knowledge-repo>/ │
-        │  agents/registry.json    │
-        └──┬────────┬────────┬────┘
-           │        │        │
-     ┌─────┴──┐ ┌───┴────┐ ┌─┴──────┐
-     │  repo  │ │  repo  │ │  repo  │
-     │AGENT.md│ │AGENT.md│ │AGENT.md│
-     └────────┘ └────────┘ └────────┘
-\`\`\`
+Progress logs, handoffs, research notes, and the shared compiled wiki live in \`repos/${LOG_REPO_NAME}/\`. ${WIKI_STATUS}${LOG_REPO_STATUS:+ Current state: ${LOG_REPO_STATUS}.}
 
 \`\`\`bash
-scripts/repos/register-repo.sh <name> <path>       # Register a child repo
-scripts/repos/register-repo.sh <name> <path> \\
-  --no-scaffold                                     # Register without agent scaffolding
-scripts/repos/scan-agents.sh                        # Discover agents across repos
-scripts/repos/sync-repos.sh                         # Pull all registered repos
+python3 scripts/knowledge.py index                  # Rebuild all indexes
+python3 scripts/knowledge.py query "<topic>" --human # Search wiki, handoffs & research
+python3 scripts/knowledge.py lint                   # Check handoff/link hygiene
+bash scripts/utils/checkpoint.sh "<summary>"        # Fast mid-session checkpoint & push
+bash scripts/utils/push-logs.sh                     # Pull-rebase and push knowledge repo
 \`\`\`
 
-## Maintainers
+## Hooks (${HOOK_COUNT} Wired in \`.claude/settings.json\`)
 
-${MAINTAINER_LIST:-*(not yet configured)*}
+| Hook | Event | Matcher |
+|------|-------|---------|
+${HOOK_TABLE:-| *(none)* | — | — |}
 
+Engine-agnostic git protection (\`scripts/githooks/pre-commit\`) and CI (\`.github/workflows/protected-paths.yml\`, \`.github/CODEOWNERS\`) apply across Claude Code, Codex, Antigravity, and human commits.
+
+## Skills (${SKILL_COUNT} Tracked in \`.claude/skills/\`)
+
+| Skill | Description |
+|-------|-------------|
+${SKILL_TABLE:-| *(none)* | — |}
+${MAINTAINER_SECTION}
 ## Validation
 
 \`\`\`bash
-python3 scripts/validate/validate_agents_structure.py      # Role file schema
-python3 scripts/validate/validate_document_drift.py        # Structural integrity
-python3 scripts/validate/validate_claude_md_consistency.py  # Instruction file refs
-python3 scripts/validate/validate_skills.py                # Skill standards
+bash scripts/session/health_check.sh
+python3 scripts/validate/validate_repo.py
+python3 scripts/validate/validate_skills.py
+python3 scripts/validate/validate_rotation_register.py
+bash scripts/validate/validate_hook_syntax.sh
 \`\`\`
 READMEEOF
 

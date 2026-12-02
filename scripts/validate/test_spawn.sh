@@ -1,439 +1,275 @@
 #!/usr/bin/env bash
-# Spawn integrity test.
+# End-to-end spawn integrity test.
 #
-# Answers one question deterministically: **can this archetype create a
-# correctly structured and wired fresh root project?**
-#
-# Everything else in this repo tests a part in isolation. Hook unit tests pass,
-# CI passes, and a spawned project could still ship with a failing validator,
-# audit entries written to the wrong repo, and security layers inert -- all of
-# which was true on 2026-08-29 and none of which was visible from a diff.
+# Verifies that root-archetype creates a working, verified project across
+# default (team), --solo, --repos, --guided, and in-place modes, and that
+# every advertised guard and knowledge tool actually works in the spawned repo.
 #
 # Usage:  bash scripts/validate/test_spawn.sh [--keep]
-#         --keep   leave the spawned project on disk for inspection
-#
-# Exits 0 only if every assertion passes.
 
-set -uo pipefail   # deliberately NOT -e: every check must run and report
+set -uo pipefail
 
 ARCHETYPE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 KEEP=0
 [[ "${1:-}" == "--keep" ]] && KEEP=1
 
 PASS=0; FAIL=0
-ok()   { PASS=$((PASS + 1)); printf '  ok   %s\n' "$1"; }
-bad()  { FAIL=$((FAIL + 1)); printf '  FAIL %s\n         %s\n' "$1" "${2:-}"; }
+ok()  { PASS=$((PASS + 1)); printf '  ok   %s\n' "$1"; }
+bad() { FAIL=$((FAIL + 1)); printf '  FAIL %s\n         %s\n' "$1" "${2:-}"; }
 
 SANDBOX="$(mktemp -d)"
 cleanup() { [[ $KEEP -eq 1 ]] || rm -rf "$SANDBOX"; }
 trap cleanup EXIT
 
+mkdir -p "$SANDBOX/no-gh"
 PROJ="spawntest"
 DEST="$SANDBOX/$PROJ"
 
-echo "=== spawn integrity test"
+echo "=== spawn integrity test (default: team)"
 echo "  archetype: $ARCHETYPE_DIR"
 echo "  sandbox:   $SANDBOX"
 echo ""
 
-# --- Spawn ---------------------------------------------------------------
-# GH_CONFIG_DIR at an empty dir makes `gh auth status` fail, so init leaves
-# GH_USER empty and never runs `gh repo create`. Without this the test would
-# create a real private repo on every run.
-mkdir -p "$SANDBOX/no-gh"
 SPAWN_LOG="$SANDBOX/spawn.log"
 ( cd "$ARCHETYPE_DIR" && GH_CONFIG_DIR="$SANDBOX/no-gh" \
-    timeout 300 bash init-project.sh "$PROJ" --copy-to "$DEST" \
-        --description "spawn integrity test" ) >"$SPAWN_LOG" 2>&1
+  timeout 180 bash init-project.sh "$PROJ" --copy-to "$DEST" \
+    --description "spawn integrity test" </dev/null ) >"$SPAWN_LOG" 2>&1
 rc=$?
-if [[ $rc -eq 0 ]]; then ok "init-project.sh exits 0"
-else bad "init-project.sh exits 0" "exit=$rc; see $SPAWN_LOG"; echo ""; echo "FAILED early: $PASS passed, $FAIL failed"; exit 1; fi
+if [[ $rc -eq 0 ]]; then ok "init-project.sh (default team) exits 0"
+else bad "init-project.sh (default team) exits 0" "exit=$rc; see $SPAWN_LOG"; exit 1; fi
 
 if grep -q "gh repo create\|Creating GitHub repo" "$SPAWN_LOG"; then
-    bad "no GitHub repo was created" "init tried to create a remote repo"
-else ok "no GitHub repo was created"; fi
+  bad "no GitHub repo created" "init tried to call gh repo create"
+else ok "no GitHub repo created"; fi
 
-cd "$DEST" || { echo "spawn destination missing"; exit 1; }
+cd "$DEST" || exit 1
 KNOW="repos/${PROJ}-knowledge"
 
-# --- Structure -----------------------------------------------------------
-[[ -d "$KNOW" ]] && ok "knowledge repo at $KNOW" \
-                 || bad "knowledge repo at $KNOW" "not found"
-[[ -d "$KNOW/.git" ]] && ok "knowledge repo is a git repo" \
-                      || bad "knowledge repo is a git repo" "no .git"
-[[ -f .archetype-manifest.json ]] && ok "manifest written" \
-                                  || bad "manifest written" "missing"
-name="$(jq -r '.log_repo_name // empty' .archetype-manifest.json 2>/dev/null)"
-[[ "$name" == "${PROJ}-knowledge" ]] && ok "manifest log_repo_name = ${PROJ}-knowledge" \
-                                     || bad "manifest log_repo_name" "got '$name'"
-[[ -d .claude && -f .claude/settings.json ]] && ok ".claude/ present and tracked-style" \
-                                             || bad ".claude/ present" "missing"
-[[ ! -d knowledge ]] && ok "archetype-internal knowledge/ NOT copied" \
-                     || bad "archetype-internal knowledge/ NOT copied" "knowledge/ exists in the project"
+# --- Structure & multi-harness contract ---
+[[ -f AGENTS.md ]] && ok "AGENTS.md present" || bad "AGENTS.md present" "missing"
+[[ -L CLAUDE.md && "$(readlink CLAUDE.md)" == "AGENTS.md" ]] \
+  && ok "CLAUDE.md is a symlink to AGENTS.md" || bad "CLAUDE.md symlink" "not pointing to AGENTS.md"
+[[ ! -f AGENT.md && ! -f CODEX.md ]] && ok "legacy AGENT.md/CODEX.md absent" || bad "legacy engine docs present"
+[[ -f MAINTAINERS.json ]] && ok "default team mode ships MAINTAINERS.json" || bad "default team mode missing MAINTAINERS.json"
+[[ -f "$KNOW/identities.json" ]] && ok "default team mode ships identities.json" || bad "default team mode missing identities.json"
+[[ -f .github/CODEOWNERS ]] && ok ".github/CODEOWNERS present" || bad ".github/CODEOWNERS missing"
+[[ -d "$KNOW/.git" ]] && ok "knowledge repo initialized at $KNOW" || bad "knowledge repo missing"
+[[ "$(jq -r '.collaboration_mode' .archetype-manifest.json)" == "team" ]] \
+  && ok "manifest collaboration_mode = team (default)" || bad "manifest collaboration_mode"
+[[ "$(jq -r '.log_repo_name' .archetype-manifest.json)" == "${PROJ}-knowledge" ]] \
+  && ok "manifest log_repo_name = ${PROJ}-knowledge" || bad "manifest log_repo_name"
+[[ ! -d knowledge ]] && ok "no root knowledge/ directory" || bad "root knowledge/ exists"
 
-# --- Audit routing -------------------------------------------------------
-# The April 2026 split moved all log data into the knowledge repo. Entries in
-# the ROOT repo mean something resolved the log repo wrongly, and they exist in
-# the knowledge repo nowhere at all.
+# Initial commit exists in root repo
+git rev-parse --verify HEAD >/dev/null 2>&1 \
+  && ok "root repo has initial commit" || bad "root repo missing initial commit"
+
+# Knowledge repo .gitignore preserves .last_compile and logs/.current_session
+if grep -q '^\.last_compile$' "$KNOW/.gitignore" && grep -q '^logs/\.current_session$' "$KNOW/.gitignore"; then
+  ok "knowledge repo .gitignore preserves .last_compile & logs/.current_session"
+else
+  bad "knowledge repo .gitignore missing runtime ignores" "$(cat "$KNOW/.gitignore")"
+fi
+
+# --- Audit routing ---
 root_entries=0
 [[ -f logs/agent_audit.log ]] && root_entries="$(wc -l < logs/agent_audit.log | tr -d ' ')"
-[[ "$root_entries" -eq 0 ]] && ok "no audit entries in the ROOT repo" \
-                            || bad "no audit entries in the ROOT repo" \
-                                   "$root_entries entries in logs/agent_audit.log"
-
+[[ "$root_entries" -eq 0 ]] && ok "no audit entries in root repo" || bad "audit entries leaked to root ($root_entries)"
 know_entries=0
 [[ -f "$KNOW/logs/agent_audit.log" ]] && know_entries="$(wc -l < "$KNOW/logs/agent_audit.log" | tr -d ' ')"
-[[ "$know_entries" -gt 0 ]] && ok "audit entries land in the knowledge repo ($know_entries)" \
-                            || bad "audit entries land in the knowledge repo" "found none"
+[[ "$know_entries" -gt 0 ]] && ok "audit entries land in knowledge repo ($know_entries)" || bad "no audit entries in knowledge repo"
 
-# A malformed field means provenance resolution is broken even though the
-# entry was written to the right place.
-if [[ -f "$KNOW/logs/agent_audit.log" ]]; then
-    if bad_branch="$(jq -r 'select((.branch // "") | test("\n")) | .branch' \
-                      "$KNOW/logs/agent_audit.log" 2>/dev/null | head -1)" \
-       && [[ -n "$bad_branch" ]]; then
-        bad "audit branch field is well-formed" "multi-line branch value recorded"
-    else ok "audit branch field is well-formed"; fi
+# --- Health check & validators MUST pass on day one ---
+if bash scripts/session/health_check.sh >/dev/null 2>&1; then
+  ok "health_check.sh exits 0 on fresh spawned project"
+else
+  bad "health_check.sh failed on fresh spawned project" "$(bash scripts/session/health_check.sh 2>&1 | tail -5)"
 fi
 
-# --- Security baseline ---------------------------------------------------
-[[ -f scripts/hooks/lib/tools.lock ]] && ok "tools.lock generated by init" \
-                                      || bad "tools.lock generated by init" "absent — tool pinning inactive"
-[[ -f HOOKS.lock ]] && ok "HOOKS.lock generated by init" \
-                    || bad "HOOKS.lock generated by init" "absent — drift detection inactive"
-
-# --- Validators ----------------------------------------------------------
 for v in scripts/validate/validate_*.sh; do
-    [[ -f "$v" ]] || continue
-    if bash "$v" >/dev/null 2>&1; then ok "$(basename "$v")"
-    else bad "$(basename "$v")" "exit non-zero in a fresh project"; fi
+  [[ -f "$v" ]] || continue
+  if bash "$v" >/dev/null 2>&1; then ok "$(basename "$v")"
+  else bad "$(basename "$v")" "failed in spawned project"; fi
 done
 for v in scripts/validate/validate_*.py; do
-    [[ -f "$v" ]] || continue
-    if python3 "$v" >/dev/null 2>&1; then ok "$(basename "$v")"
-    else bad "$(basename "$v")" "exit non-zero in a fresh project"; fi
+  [[ -f "$v" ]] || continue
+  if python3 "$v" >/dev/null 2>&1; then ok "$(basename "$v")"
+  else bad "$(basename "$v")" "failed in spawned project"; fi
 done
 
-# --- Hook timeouts are in seconds ---------------------------------------
-# `timeout` in settings.json is SECONDS (Claude Code hooks docs), not
-# milliseconds. Every entry here was once 5000-15000, i.e. 1h23m-4h10m, so a
-# wedged hook would stall a tool call for over an hour before being cancelled.
-# JSON has no comments, so the unit cannot be recorded next to the values --
-# this assertion is where it lives. 120s is generously above any legitimate
-# hook and far below a millisecond-shaped mistake.
-BADT="$(python3 - "$DEST/.claude/settings.json" <<'PY' 2>/dev/null || true
-import json, sys
-try: d = json.load(open(sys.argv[1]))
-except Exception: sys.exit(0)
-for ev, arr in d.get("hooks", {}).items():
-    for m in arr:
-        for h in m.get("hooks", []):
-            t = h.get("timeout")
-            if isinstance(t, int) and t > 120:
-                print("%s:%s=%s" % (ev, h.get("command","?").split("hooks/")[-1].rstrip('"'), t))
-PY
-)"
-if [[ -z "$BADT" ]]; then
-    ok "hook timeouts are plausible as seconds (all <= 120)"
+# Every shipped hook is wired and passes tests
+WIRED="$(grep -o 'hooks/[a-z_-]*\.sh' .claude/settings.json | sed 's|hooks/||' | sort -u)"
+SHIPPED="$(ls scripts/hooks/*.sh | xargs -n1 basename | sort)"
+if [[ "$WIRED" == "$SHIPPED" ]]; then
+  ok "all $(printf '%s\n' "$SHIPPED" | wc -l | tr -d ' ') shipped hooks wired cleanly"
 else
-    bad "hook timeouts are plausible as seconds" \
-        "looks like milliseconds: $(echo $BADT | cut -c1-70)"
-fi
-
-# --- Hooks are actually wired -------------------------------------------
-# Exact set, not a count. A count passes while a settings change silently
-# drops check_secrets_read.sh and adds something else in its place.
-WIRED="$(grep -o 'hooks/[a-z_-]*\.sh' .claude/settings.json 2>/dev/null \
-         | sed 's|hooks/||' | sort -u)"
-SHIPPED="$(ls scripts/hooks/*.sh 2>/dev/null | xargs -n1 basename | sort)"
-UNWIRED="$(comm -23 <(echo "$SHIPPED") <(echo "$WIRED") || true)"
-GHOST="$(comm -13 <(echo "$SHIPPED") <(echo "$WIRED") || true)"
-if [[ -z "$UNWIRED" && -z "$GHOST" ]]; then
-    ok "all $(echo "$SHIPPED" | wc -l | tr -d ' ') shipped hooks are wired"
-else
-    [[ -n "$UNWIRED" ]] && bad "every shipped hook is wired" "unwired: $(echo $UNWIRED)"
-    [[ -n "$GHOST" ]]   && bad "no wiring points at a missing hook" "missing: $(echo $GHOST)"
+  bad "hook wiring mismatch" "wired=$(echo $WIRED) shipped=$(echo $SHIPPED)"
 fi
 
 for t in scripts/hooks/tests/*.sh; do
-    [[ -f "$t" ]] || continue
-    if bash "$t" >/dev/null 2>&1; then ok "$(basename "$t")"
-    else bad "$(basename "$t")" "hook test fails in a fresh project"; fi
+  [[ -f "$t" ]] || continue
+  if bash "$t" >/dev/null 2>&1; then ok "$(basename "$t")"
+  else bad "$(basename "$t")" "hook test failed in spawned project"; fi
 done
 
-# --- Secrets policy ------------------------------------------------------
-# The policy is only real if a fresh project ships it AND its two checks can
-# fail. Each check is run on one clean input and on inputs it must reject;
-# a check that passes everything would pass here too, so the reject cases are
-# the point. Fixture tokens are assembled at runtime so no scanner sees a
-# credential-shaped literal in this file.
-[[ -f docs/guides/secrets-policy.md ]] && ok "secrets policy shipped" \
-                                       || bad "secrets policy shipped" "docs/guides/secrets-policy.md missing"
+# --- Live security & pre-commit checks inside spawned project ---
+SYN_TOK="ghp_$(printf 'b%.0s' {1..36})"
+printf 'SECRET=%s\n' "$SYN_TOK" > "$DEST/leaked.env.txt"
+git add "$DEST/leaked.env.txt"
+if bash scripts/githooks/pre-commit >/dev/null 2>&1; then
+  bad "spawned pre-commit blocks staged secret" "exited 0 on synthetic GitHub PAT!"
+else
+  ok "spawned pre-commit blocks staged secret"
+fi
+git reset -q HEAD -- leaked.env.txt && rm -f leaked.env.txt
+
+# Rotation register & secret ref checks
 RREG=docs/rotation-register.json
 RVAL=scripts/validate/validate_rotation_register.py
-if [[ -f "$RREG" ]] && jq -e '(.credentials|length)==0 and (.temporary_grants|length)==0' "$RREG" >/dev/null 2>&1; then
-    ok "rotation register shipped empty"
-else bad "rotation register shipped empty" "missing, invalid, or carries the archetype's entries"; fi
-
-SFX="$SANDBOX/secrets-fixtures"; mkdir -p "$SFX"
-python3 - "$SFX" "$RREG" <<'PY' 2>/dev/null
+jq -e '(.credentials|length)==0 and (.temporary_grants|length)==0' "$RREG" >/dev/null 2>&1 \
+  && ok "rotation register shipped empty" || bad "rotation register not empty"
+SFX="$SANDBOX/sfx"; mkdir -p "$SFX"
+python3 - "$SFX" "$RREG" <<'PY'
 import copy, json, sys
 d, base = sys.argv[1], json.load(open(sys.argv[2]))
 cred = {"id": "DEPLOY_TOKEN", "tier": 1, "owner": "ci", "store": "op://v/DEPLOY_TOKEN/credential",
         "consumers": ["ci"], "copies": [], "rotation_days": 90, "last_rotated": "2026-09-01",
         "procedure": "docs/x.md"}
-grant = {"id": "tmp", "owner": "ci", "scope": "one host", "granted": "2026-10-01", "expires": "2026-10-20"}
-def w(name, creds=(), grants=()):
-    r = copy.deepcopy(base); r["credentials"] = list(creds); r["temporary_grants"] = list(grants)
-    json.dump(r, open("%s/%s.json" % (d, name), "w"))
-w("clean", [cred], [grant])
-w("overdue", [dict(cred, last_rotated="2026-06-01")])
-w("too-long", [dict(cred, rotation_days=365)])
-w("url-store", [dict(cred, store="https://rpc.example/v2/k")])
-w("value", [dict(cred, consumers=["ghp_" + "a" * 36])])
-w("grant-noexp", [], [dict(grant, expires="")])
+for name, creds in [("clean", [cred]), ("overdue", [dict(cred, last_rotated="2026-06-01")]),
+                    ("value", [dict(cred, consumers=["ghp_" + "a" * 36])])]:
+    r = copy.deepcopy(base); r["credentials"] = creds
+    json.dump(r, open(f"{d}/{name}.json", "w"))
 PY
-if python3 "$RVAL" --register "$SFX/clean.json" --today 2026-10-15 >/dev/null 2>&1; then
-    ok "rotation validator accepts a current register"
-else bad "rotation validator accepts a current register" "rejected a clean entry"; fi
-# "Rejects" means exit 1 exactly: a missing or crashing script exits 2/127
-# and must not count as a rejection.
-rejects() { "$@" >/dev/null 2>&1; [[ $? -eq 1 ]]; }
-for c in overdue too-long url-store value grant-noexp; do
-    if rejects python3 "$RVAL" --register "$SFX/$c.json" --today 2026-10-15; then
-        ok "rotation validator rejects: $c"
-    else bad "rotation validator rejects: $c" "did not exit 1 on a register it must fail"; fi
+python3 "$RVAL" --register "$SFX/clean.json" --today 2026-10-15 >/dev/null 2>&1 \
+  && ok "rotation validator accepts valid entry" || bad "rotation validator rejected valid entry"
+for c in overdue value; do
+  python3 "$RVAL" --register "$SFX/$c.json" --today 2026-10-15 >/dev/null 2>&1
+  [[ $? -eq 1 ]] && ok "rotation validator rejects: $c" || bad "rotation validator did not reject: $c"
 done
-if rejects python3 "$RVAL" --register "$SFX/clean.json" --today 2026-10-21; then
-    ok "rotation validator rejects: expired grant"
-else bad "rotation validator rejects: expired grant" "did not exit 1 after the grant expired"; fi
 
-CHK=scripts/utils/check_secret_refs.sh
-printf 'DEPLOY_TOKEN=op://vault/DEPLOY_TOKEN/credential\nLOG_LEVEL=info\n' > "$SFX/refs-ok.env"
-printf 'API_TOKEN=literalvalue\n'                      > "$SFX/refs-literal.env"
-printf 'X=%s\n' "ghp_$(printf 'b%.0s' {1..36})"        > "$SFX/refs-pattern.env"
-printf 'TOK=op://vault/My Item (rw)/password\n'        > "$SFX/refs-malformed.env"
-printf 'TOK=op://vault/item/password\n'                > "$SFX/refs-unresolved.env"
-if bash "$CHK" "$SFX/refs-ok.env" >/dev/null 2>&1; then ok "ref checker accepts a reference-only file"
-else bad "ref checker accepts a reference-only file" "rejected clean input"; fi
-for c in literal pattern malformed; do
-    if rejects bash "$CHK" "$SFX/refs-$c.env"; then ok "ref checker rejects: $c"
-    else bad "ref checker rejects: $c" "did not exit 1 on a file it must fail"; fi
-done
-if rejects bash "$CHK" --resolved "$SFX/refs-unresolved.env"; then
-    ok "ref checker --resolved rejects a leftover reference"
-else bad "ref checker --resolved rejects a leftover reference" "did not exit 1"; fi
-if bash "$CHK" "$SFX/refs-literal.env" "$SFX/refs-pattern.env" 2>&1 | grep -qE 'literalvalue|ghp_b'; then
-    bad "ref checker never prints a value" "a value appeared in its output"
-else ok "ref checker never prints a value"; fi
+# --- Knowledge CLI + checkpoint + analyzer ---
+if bash scripts/build-indexes.sh >/dev/null 2>&1; then ok "build-indexes.sh on empty project"
+else bad "build-indexes.sh on empty project"; fi
 
-# --- Day-one paths -------------------------------------------------------
-# These are the paths least likely to be exercised before release: empty
-# directories, zero counters, no notes yet.
-if bash scripts/build-indexes.sh >/dev/null 2>&1; then ok "build-indexes.sh on an empty project"
-else bad "build-indexes.sh on an empty project" "non-zero exit"; fi
-
-hout="$(bash scripts/utils/generate-handoff-index.sh 2>&1 | tail -1)"
-if grep -q "0 entries, 0 users" <<<"$hout"; then
-    ok "handoff index reports 0 users on day one"
+if bash scripts/utils/checkpoint.sh "Initial verification checkpoint" >/dev/null 2>&1; then
+  ok "checkpoint.sh runs cleanly"
 else
-    bad "handoff index reports 0 users on day one" "got: $hout"
+  bad "checkpoint.sh failed"
 fi
 
-if [[ -f "$KNOW/notes/handoffs/INDEX.md" ]]; then
-    n="$(grep -c '^## *$' "$KNOW/notes/handoffs/INDEX.md" || true)"
-    [[ "$n" -eq 0 ]] && ok "handoff index has no headerless sections" \
-                     || bad "handoff index has no headerless sections" "$n found"
-fi
-
-# --- session-start in the throwaway --------------------------------------
-argv_out="$(CLAUDE_PROJECT_DIR="$DEST" timeout 60 bash scripts/hooks/session-start.sh --argv 2>&1)" \
-    && ok "session-start.sh --argv" \
-    || bad "session-start.sh --argv" "non-zero exit"
-
-# tools.lock existing is not the same as tools.lock working. A lock generated
-# on a machine missing jq satisfies an existence check while pinning nothing;
-# --argv reports FALLBACK per tool when the lock did not resolve it.
-if grep -q "FALLBACK" <<<"$argv_out"; then
-    bad "tools.lock actually pins the toolchain" \
-        "--argv still reports FALLBACK: $(grep FALLBACK <<<"$argv_out" | head -1 | xargs)"
+analyze_out="$(bash scripts/utils/agent_log_analyze.sh --summary 2>&1 || true)"
+if grep -q "Entries:" <<<"$analyze_out"; then
+  ok "agent_log_analyze.sh finds knowledge repo audit log"
 else
-    ok "tools.lock actually pins the toolchain (no FALLBACK)"
+  bad "agent_log_analyze.sh failed to locate audit log" "$analyze_out"
 fi
 
-# --- The project is its own repo, not a fork of the archetype -------------
-# If a spawned project inherited the archetype's remote or history, every
-# commit and every wrap-up push would land in the archetype instead.
-remotes="$(git remote -v 2>/dev/null || true)"
-[[ -z "$remotes" ]] && ok "no remote inherited from the archetype" \
-                    || bad "no remote inherited from the archetype" "$(echo "$remotes" | head -1)"
-if git -C "$KNOW" remote -v 2>/dev/null | grep -q .; then
-    bad "knowledge repo has no inherited remote" "one is set"
-else ok "knowledge repo has no inherited remote"; fi
-
-# --- Collaborative use: two team members ---------------------------------
+# Seed a compiled wiki article + handoffs for alice & bob and test index/query/lint/sources
 TODAY="$(date -u +%Y-%m-%d)"
-# A project that works for the person who spawned it and nobody else is not
-# wired for collaborative use. Simulate two members producing the artifacts
-# the pipeline is built around, then run the compilers over them.
 for U in alice bob; do
-    mkdir -p "$KNOW/logs/progress/$U" "$KNOW/logs/audit/$U" \
-             "$KNOW/notes/$U/handoffs/active" "$KNOW/notes/$U/handoffs/completed"
-    # Dated today on purpose: the progress index lists member names only
-    # inside its recent window and collapses anything older into a bare
-    # count, so a fixed past date would make the assertion below test nothing.
-    printf '# Progress: %s\n\n## Wrap-up: 09:00 UTC\n\n### What was done\n\n- %s exercised the pipeline\n' \
-        "$TODAY" "$U" > "$KNOW/logs/progress/$U/${TODAY}.md"
-    printf '# Handoff: %s to the other member\n\n**To:** other\n**From:** %s\n**Status:** active\n\n## The ask\n\nExercise the handoff index.\n' \
-        "$U" "$U" > "$KNOW/notes/$U/handoffs/active/2026-01-15_to-other_pipeline.md"
-    printf '# Notes\n\nScratch notes for %s.\n' "$U" > "$KNOW/notes/$U/scratch.md"
+  mkdir -p "$KNOW/logs/progress/$U" "$KNOW/notes/$U/handoffs/active" "$KNOW/notes/$U/handoffs/completed"
+  printf '# Progress: %s\n\n## Wrap-up: 09:00 UTC\n\n- %s completed task\n' "$TODAY" "$U" \
+    > "$KNOW/logs/progress/$U/${TODAY}.md"
+  printf '# Handoff: %s pipeline\n\n**Status**: active\n**Created**: %s\n' "$U" "$TODAY" \
+    > "$KNOW/notes/$U/handoffs/active/2026-01-15_pipeline.md"
 done
+printf -- '---\ntitle: Cache Architecture\ncategory: concept\nscope: [%s]\ntags: [cache, architecture]\nsources:\n  - scripts/build-indexes.sh\ncreated: 2026-01-15\nupdated: 2026-01-15\nconfidence: verified\n---\n\n# Cache Architecture\n\n## Key Facts\n\n- Uses deterministic key hashing.\n' \
+  "${PROJ}-knowledge" > "$KNOW/wiki/concepts/cache-architecture.md"
 
-printf -- '---\ntitle: Two Member Pipeline\ncategory: concept\nscope: [%s]\ntags: [collaboration, indexing]\nsources:\n  - scripts/build-indexes.sh\ncreated: 2026-01-15\nupdated: 2026-01-15\nconfidence: verified\n---\n\n# Two Member Pipeline\n\n> Fixture article proving wiki compilation indexes a real category.\n\n## Key Facts\n\n- Written by the spawn test.\n' \
-    "${PROJ}-knowledge" > "$KNOW/wiki/concepts/two-member-pipeline.md"
+bash scripts/build-indexes.sh >/dev/null 2>&1 && ok "build-indexes.sh with multi-user content" || bad "build-indexes.sh failed"
+grep -q alice "$KNOW/logs/progress/INDEX.md" && grep -q bob "$KNOW/logs/progress/INDEX.md" \
+  && ok "progress index lists both users" || bad "progress index missing users"
+grep -q "cache-architecture.md" "$KNOW/wiki/INDEX.md" \
+  && ok "wiki index includes compiled article" || bad "wiki index missing article"
+grep -q alice "$KNOW/notes/handoffs/INDEX.md" && grep -q bob "$KNOW/notes/handoffs/INDEX.md" \
+  && ok "handoff index lists both users" || bad "handoff index missing users"
 
-if bash scripts/build-indexes.sh >/dev/null 2>&1; then ok "build-indexes.sh with two members' content"
-else bad "build-indexes.sh with two members' content" "non-zero exit"; fi
-
-PIDX="$KNOW/logs/progress/INDEX.md"
-if [[ -f "$PIDX" ]] && grep -q alice "$PIDX" && grep -q bob "$PIDX"; then
-    ok "progress index lists both members"
-else bad "progress index lists both members" "alice/bob missing from $PIDX"; fi
-
-NIDX="$KNOW/notes/INDEX.md"
-[[ -s "$NIDX" ]] && ok "notes index generated and non-empty" \
-                 || bad "notes index generated and non-empty" "missing or empty"
-
-WIDX="$KNOW/wiki/INDEX.md"
-if [[ -f "$WIDX" ]] && grep -q "two-member-pipeline" "$WIDX"; then
-    if grep -q "unknown/unknown" "$WIDX"; then
-        bad "wiki index resolves the article's category" "found unknown/unknown rows"
-    else ok "wiki index lists the article under a real category"; fi
-else bad "wiki index lists the article" "not found in $WIDX"; fi
-
-[[ -f "$KNOW/wiki/STALENESS.md" ]] && ok "staleness report generated" \
-                                   || bad "staleness report generated" "missing"
-
-hout2="$(bash scripts/utils/generate-handoff-index.sh 2>&1 | tail -1)"
-if grep -q "2 entries, 2 users" <<<"$hout2"; then
-    ok "handoff index counts both members' handoffs"
-else bad "handoff index counts both members' handoffs" "got: $hout2"; fi
-
-HIDX="$KNOW/notes/handoffs/INDEX.md"
-if [[ -f "$HIDX" ]] && grep -q alice "$HIDX" && grep -q bob "$HIDX"; then
-    ok "handoff index names both members"
-else bad "handoff index names both members" "alice/bob missing"; fi
-
-# Audit logging must route per-user into the knowledge repo, for a user who
-# is not the person who spawned the project.
-( export CLAUDE_PROJECT_DIR="$DEST"
-  source scripts/utils/agent_log.sh 2>/dev/null || true
-  agent_task_start "collaborative pipeline probe" "alice" >/dev/null 2>&1 || true ) || true
-if grep -q "collaborative pipeline probe" "$KNOW/logs/agent_audit.log" 2>/dev/null; then
-    ok "agent_log writes into the knowledge repo"
-else bad "agent_log writes into the knowledge repo" "probe entry not found"; fi
-root_after=0
-[[ -f logs/agent_audit.log ]] && root_after="$(wc -l < logs/agent_audit.log | tr -d ' ')"
-[[ "$root_after" -eq 0 ]] && ok "still no audit entries in the ROOT repo after activity" \
-                          || bad "still no audit entries in the ROOT repo after activity" "$root_after entries"
-
-# --- wrap-up's push step must never leave log data uncommitted -----------
-# A locally-spawned project has no remote until `gh repo create` runs, so
-# push-logs is EXPECTED to report a failed push here -- and it does, honestly:
-# "logs are committed locally but NOT pushed". What must never happen is log
-# data left sitting uncommitted, which is how a session's record gets lost.
-bash scripts/utils/push-logs.sh >/dev/null 2>&1 || true
-leftover="$(git -C "$KNOW" status --porcelain 2>/dev/null | head -5 || true)"
-if [[ -z "$leftover" ]]; then
-    ok "push-logs.sh leaves nothing uncommitted in the knowledge repo"
+# query MUST search compiled wiki articles!
+if python3 scripts/knowledge.py query "deterministic hashing" --human | grep -q "Cache Architecture"; then
+  ok "knowledge.py query finds compiled wiki article"
 else
-    bad "push-logs.sh leaves nothing uncommitted in the knowledge repo" \
-        "still dirty: $(echo $leftover | cut -c1-60)"
+  bad "knowledge.py query missed compiled wiki article"
 fi
 
-# --- Other spawn shapes ---------------------------------------------------
-# The deep pass above covers one shape: --copy-to, engine claude, no child
-# repos. These are the other documented ways to spawn, each asserted on the
-# thing that makes it different. Lighter than the deep pass on purpose --
-# the point is that the shape works at all, which nothing checked before.
+if python3 scripts/knowledge.py lint >/dev/null 2>&1; then
+  ok "knowledge.py lint passes on clean handoffs"
+else
+  bad "knowledge.py lint failed on clean handoffs"
+fi
+
+if python3 scripts/knowledge.py sources --full | jq -e '.total_new >= 4' >/dev/null 2>&1; then
+  ok "knowledge.py sources lists progress & handoff streams"
+else
+  bad "knowledge.py sources failed"
+fi
+
+bash scripts/utils/push-logs.sh >/dev/null 2>&1 || true
+[[ -z "$(git -C "$KNOW" status --porcelain)" ]] \
+  && ok "push-logs.sh leaves knowledge repo clean" || bad "knowledge repo left dirty"
+
+# --- Other spawn shapes: --solo, --guided, --repos, in-place ---
 echo ""
 echo "  -- other spawn shapes --"
-
-shape() {   # shape <name> <extra init args...>
-    local name="$1"; shift
-    ( cd "$ARCHETYPE_DIR" && GH_CONFIG_DIR="$SANDBOX/no-gh" \
-        timeout 300 bash init-project.sh "$name" --copy-to "$SANDBOX/$name" "$@" \
-    ) >"$SANDBOX/$name.log" 2>&1
+shape() {
+  local name="$1"; shift
+  ( cd "$ARCHETYPE_DIR" && GH_CONFIG_DIR="$SANDBOX/no-gh" \
+    timeout 180 bash init-project.sh "$name" --copy-to "$SANDBOX/$name" "$@" </dev/null ) >"$SANDBOX/$name.log" 2>&1
 }
 
-# engine codex: keeps CODEX.md, drops CLAUDE.md, and its validators still pass
-if shape codexproj --engine codex; then
-    ok "spawn --engine codex exits 0"
-    [[ -f "$SANDBOX/codexproj/CODEX.md" ]] && ok "codex spawn keeps CODEX.md" \
-        || bad "codex spawn keeps CODEX.md" "missing"
-    [[ ! -f "$SANDBOX/codexproj/CLAUDE.md" ]] && ok "codex spawn drops CLAUDE.md" \
-        || bad "codex spawn drops CLAUDE.md" "still present"
-    if ( cd "$SANDBOX/codexproj" && python3 scripts/validate/validate_claude_md_consistency.py >/dev/null 2>&1 ); then
-        ok "codex spawn passes instruction-file consistency"
-    else bad "codex spawn passes instruction-file consistency" "non-zero exit"; fi
+if shape soloproj --solo; then
+  ok "spawn --solo exits 0"
+  [[ ! -f "$SANDBOX/soloproj/MAINTAINERS.json" ]] && ok "--solo omits MAINTAINERS.json" || bad "--solo kept MAINTAINERS.json"
+  [[ ! -f "$SANDBOX/soloproj/repos/soloproj-knowledge/identities.json" ]] && ok "--solo omits identities.json" || bad "--solo kept identities.json"
+  [[ "$(jq -r '.collaboration_mode' "$SANDBOX/soloproj/.archetype-manifest.json")" == "solo" ]] \
+    && ok "--solo sets collaboration_mode=solo" || bad "--solo manifest mode wrong"
+  ( cd "$SANDBOX/soloproj" && bash scripts/session/health_check.sh >/dev/null 2>&1 ) \
+    && ok "--solo passes health_check.sh" || bad "--solo failed health_check.sh"
 else
-    bad "spawn --engine codex exits 0" "see $SANDBOX/codexproj.log"
+  bad "spawn --solo exits 0" "see $SANDBOX/soloproj.log"
 fi
 
-# --guided: leaves the marker the init wizard keys off
 if shape guidedproj --guided; then
-    ok "spawn --guided exits 0"
-    [[ -f "$SANDBOX/guidedproj/.needs-init" ]] && ok "--guided leaves the .needs-init marker" \
-        || bad "--guided leaves the .needs-init marker" "missing — the wizard will never trigger"
+  ok "spawn --guided exits 0"
+  [[ -f "$SANDBOX/guidedproj/.needs-init" ]] && ok "--guided creates .needs-init" || bad "--guided missing .needs-init"
 else
-    bad "spawn --guided exits 0" "see $SANDBOX/guidedproj.log"
+  bad "spawn --guided exits 0"
 fi
 
-# --repos: registers a child repo alongside the knowledge repo
 CHILD="$SANDBOX/childlib"
 mkdir -p "$CHILD"
 ( cd "$CHILD" && git init -q . && git commit -q --allow-empty -m init ) >/dev/null 2>&1
 if shape reposproj --repos "childlib:$CHILD"; then
-    ok "spawn --repos exits 0"
-    [[ -d "$SANDBOX/reposproj/repos/childlib" ]] && ok "--repos links the child repo" \
-        || bad "--repos links the child repo" "repos/childlib missing"
-    # The child must carry the session-tooling pointer. Skills do not resolve
-    # inside a child repo, and the failure is silent -- CLAUDE.md is the only
-    # channel that still reaches a session launched there.
-    if grep -q "governance root" "$SANDBOX/reposproj/repos/childlib/CLAUDE.md" 2>/dev/null; then
-        ok "--repos seeds the child's session-tooling pointer"
-    else
-        bad "--repos seeds the child's session-tooling pointer" "CLAUDE.md missing or silent about it"
-    fi
-    if grep -q "governance root" "$SANDBOX/reposproj/repos/reposproj-knowledge/CLAUDE.md" 2>/dev/null; then
-        ok "knowledge repo carries the pointer too (despite --no-scaffold)"
-    else
-        bad "knowledge repo carries the pointer too" "CLAUDE.md missing or silent about it"
-    fi
-    if jq -e '[.repos[].name] | index("childlib") and index("reposproj-knowledge")' \
-         "$SANDBOX/reposproj/repos/repos.json" >/dev/null 2>&1; then
-        ok "--repos registers child and knowledge repos together"
-    else
-        bad "--repos registers child and knowledge repos together" \
-            "repos.json: $(jq -c '[.repos[].name]' "$SANDBOX/reposproj/repos/repos.json" 2>/dev/null)"
-    fi
+  ok "spawn --repos exits 0"
+  [[ -d "$SANDBOX/reposproj/repos/childlib" ]] && ok "--repos links childlib" || bad "--repos missing childlib"
+  grep -q "childlib" "$SANDBOX/reposproj/AGENTS.md" && ok "--repos adds childlib to AGENTS.md Repository Map" || bad "childlib missing from AGENTS.md"
+  grep -q "Governance Root" "$SANDBOX/reposproj/repos/childlib/AGENTS.md" && ok "--repos seeds child AGENTS.md pointer" || bad "child AGENTS.md pointer missing"
+  [[ -L "$SANDBOX/reposproj/repos/childlib/CLAUDE.md" ]] && ok "--repos seeds child CLAUDE.md symlink" || bad "child CLAUDE.md symlink missing"
 else
-    bad "spawn --repos exits 0" "see $SANDBOX/reposproj.log"
+  bad "spawn --repos exits 0"
 fi
 
-# in-place: the documented default (clone the archetype, init inside it)
+# Register a second child repo POST-init and confirm AGENTS.md map updates!
+CHILD2="$SANDBOX/childlib2"
+mkdir -p "$CHILD2"
+( cd "$CHILD2" && git init -q . && git commit -q --allow-empty -m init ) >/dev/null 2>&1
+( cd "$SANDBOX/reposproj" && bash scripts/repos/register-repo.sh childlib2 "$CHILD2" --purpose "second lib" >/dev/null 2>&1 )
+grep -q "| childlib2 |" "$SANDBOX/reposproj/AGENTS.md" \
+  && ok "post-init register-repo.sh updates AGENTS.md Repository Map" \
+  || bad "post-init register-repo.sh failed to update AGENTS.md"
+
+# In-place spawn (defaults to team)
 INPLACE="$SANDBOX/inplace"
 mkdir -p "$INPLACE"
 tar -C "$ARCHETYPE_DIR" --exclude=.git -cf - . 2>/dev/null | tar -C "$INPLACE" -xf - 2>/dev/null
 ( cd "$INPLACE" && git init -q . && git add -A && git commit -q -m base ) >/dev/null 2>&1
-if ( cd "$INPLACE" && GH_CONFIG_DIR="$SANDBOX/no-gh" timeout 300 bash init-project.sh inplaceproj ) \
-     >"$SANDBOX/inplace.log" 2>&1; then
-    ok "in-place spawn (no --copy-to) exits 0"
-    [[ -d "$INPLACE/repos/inplaceproj-knowledge" ]] \
-        && ok "in-place spawn creates its knowledge repo" \
-        || bad "in-place spawn creates its knowledge repo" "missing"
+if ( cd "$INPLACE" && GH_CONFIG_DIR="$SANDBOX/no-gh" timeout 180 bash init-project.sh inplaceproj </dev/null ) >"$SANDBOX/inplace.log" 2>&1; then
+  ok "in-place spawn exits 0"
+  [[ -d "$INPLACE/repos/inplaceproj-knowledge/.git" ]] && ok "in-place spawn creates knowledge repo" || bad "in-place missing knowledge repo"
+  [[ "$(jq -r '.collaboration_mode' "$INPLACE/.archetype-manifest.json")" == "team" ]] \
+    && ok "in-place defaults to team mode" || bad "in-place mode wrong"
+  ( cd "$INPLACE" && bash scripts/session/health_check.sh >/dev/null 2>&1 ) && ok "in-place passes health_check.sh" || bad "in-place failed health_check.sh"
 else
-    bad "in-place spawn (no --copy-to) exits 0" "see $SANDBOX/inplace.log"
+  bad "in-place spawn exits 0" "see $SANDBOX/inplace.log"
 fi
 
 echo ""

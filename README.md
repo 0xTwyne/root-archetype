@@ -1,282 +1,137 @@
 # {{PROJECT_NAME}} — Root Governance Repository
 
-An archetype for creating governed, multi-repo workspaces where AI agents
-(Claude Code, Codex, or others) operate under shared policy, hooks, and
-knowledge management. No application code lives here — this repo coordinates
-child repos that contain it.
+A lean, project-agnostic archetype for creating governed multi-repo workspaces where AI agents (Claude Code, OpenAI Codex, Antigravity/Gemini, OpenCode, Cursor) share safety guards, skills, and a dedicated knowledge repository. No application code lives here — child repos under `repos/` hold the code.
 
 ## How It Works
 
-1. **Clone this archetype** and run `init-project.sh` to scaffold a new governance root
-2. **A knowledge repo is created automatically** inside `repos/` for session logs, notes, and handoffs
-3. **Register child repos** — your actual application code — under this root
-4. **AI agents read `AGENT.md`** (engine-neutral) for operating instructions, then
-   engine-specific pointers (`CLAUDE.md`, `CODEX.md`) wire hooks and skills
+1. **Clone this archetype** and run `./init-project.sh <project-name>` (interactive prompt asks **team vs. solo** mode — defaults to `team` — or pass `--team` / `--solo`)
+2. **A knowledge repo is created automatically** at `repos/<name>-knowledge/` for progress logs, handoffs, research notes, and compiled wiki articles
+3. **Register child repos** under `repos/` with `scripts/repos/register-repo.sh`
+4. **Every harness reads one instruction file:** `AGENTS.md` (with `CLAUDE.md -> AGENTS.md` symlink), capped under 24 KB so no harness truncates it
 
 ## Prerequisites
 
-- bash, git, python3, jq
-- Optional: [GitHub CLI](https://cli.github.com/) (`gh`) for session PRs and user detection
+- `bash`, `git`, `python3` (stdlib only — zero `pip install` required), `jq`
+- Optional: [GitHub CLI](https://cli.github.com/) (`gh` ≥ 2.55) for creating remotes and querying PRs
 
 ## Quick Start
 
 ```bash
-# Create a new governed project (in-place, after cloning the archetype)
-git clone <archetype-url> my-project && cd my-project
+# In-place init (asks team vs. solo when run interactively; defaults to team)
+git clone https://github.com/0xTwyne/root-archetype.git my-project && cd my-project
 ./init-project.sh my-project
 
-# Or with child repos and guided wizard
-./init-project.sh my-project \
-  --repos "api:/path/to/api,web:/path/to/web" \
-  --guided
+# Explicit solo or team mode + child repos + guided wizard
+./init-project.sh my-project --team --repos "api:/path/to/api,web:/path/to/web"
+./init-project.sh my-project --solo --guided
 
-# Copy mode (scaffold into a different directory)
+# Copy mode (scaffold into a separate directory)
 ./init-project.sh my-project --copy-to /path/to/target
 
-# Custom knowledge repo location (default: repos/<name>-knowledge/)
+# Custom knowledge repo location (default: repos/<name>-knowledge)
 ./init-project.sh my-project --knowledge-repo /path/to/custom-knowledge
 
-# Register more repos later
+# Register more child repos later
 scripts/repos/register-repo.sh my-lib /path/to/my-lib --purpose "shared library"
 ```
 
-**Quick mode** scaffolds the full structure and you configure manually.
-**Guided mode** (`--guided`) also drops a `.needs-init` marker — on the next
-agent session, the init wizard walks through repo registration, maintainer setup,
-hook selection, knowledge seeding, and role customization interactively.
+### Team vs. Solo Mode
+
+| Mode | What You Get | Best For |
+|---|---|---|
+| **`--team`** *(default)* | Full safety guards, knowledge repo, wiki/handoff tooling, keystore policy, multi-session `commit-paths.sh`, **plus** `MAINTAINERS.json` trust-boundary enforcement (global + per-repo), `identities.json` alias canonicalization, and per-user log/note write isolation. | Multi-collaborator teams (or projects that may add collaborators) |
+| **`--solo`** | Lean production setup: full safety guards, knowledge repo, wiki/handoff tooling, keystore policy, and `commit-paths.sh`, without `MAINTAINERS.json` lockouts or `identities.json` alias nagging. | Solo developer or single-owner multi-session workspaces |
+
+Solo projects use the same `notes/<user>/` and `logs/progress/<user>/` layout in the knowledge repo, so upgrading to team mode later requires zero directory migration.
 
 ## Repository Structure
 
-```
-├── AGENT.md               # Engine-neutral agent instructions (primary)
-├── CLAUDE.md              # Claude Code engine wiring (tracked)
-├── CODEX.md               # OpenAI Codex engine wiring (tracked)
-├── MAINTAINERS.json       # Who can modify protected files
-├── HOOKS.lock             # sha256 lock over scripts/hooks/ + scripts/validate/
-├── init-project.sh        # Scaffolds a new governance root from this archetype
-├── .claude/               # TRACKED: settings.json, skills/, commands/
-├── .github/               # CI workflow: server-side protected-path backstop
-├── .devcontainer/         # Reproducible dev container definition
-├── agents/
-│   ├── shared/            # Cross-cutting policy (constraints, standards, workflows)
-│   ├── roles/             # Role overlays (6-section schema per role)
-│   └── prompt-templates/  # Optional prompt snippets copied to local/ at init
+```text
+├── AGENTS.md                 # Single multi-harness instructions (≤24 KB cap)
+├── CLAUDE.md -> AGENTS.md    # Symlink for Claude Code auto-loading
+├── MAINTAINERS.json          # Team mode only: global + per-repo maintainers
+├── init-project.sh           # Scaffolds a new governed root (solo or team)
+├── .claude/                  # Tracked in git: settings.json + 6 skills/
+├── .github/
+│   ├── CODEOWNERS            # Server-side review gate for hooks, validators, policy
+│   └── workflows/            # CI: protected-paths backstop + spawn-integrity test
+├── .devcontainer/            # Clean, project-agnostic dev container
+├── agents/shared/            # Concise shared constraints, standards, workflows
+├── docs/
+│   ├── guides/               # Security & keystore-first secrets guides
+│   └── rotation-register.json # Credential & temporary-grant inventory
 ├── scripts/
-│   ├── bootstrap.sh       # One-shot setup for a fresh clone (run this first)
-│   ├── hooks/             # All hooks (6 wired by default, 16 total) + lib/ + tests/
-│   ├── validate/          # Governance validators
-│   ├── session/           # Session lifecycle
-│   ├── repos/             # Child repo management
-│   └── utils/             # Logging, analysis, generation
-├── docs/                  # Guides and design notes
-├── templates/             # Seed files copied into new knowledge repos
-├── knowledge/             # Archetype-internal KB — never copied into
-│                          #   spawned projects (see init-project.sh)
-├── logs/                  # Stub — actual data in the knowledge repo
-├── notes/                 # Stub — actual data in the knowledge repo
-├── repos/
-│   ├── <project>-knowledge/  # Knowledge repo (logs, notes, handoffs, research, compiled wiki + taxonomy)
-│   └── <child-repo>/      # Registered application repos (symlink or physical)
-├── secrets/               # Protected paths (contents gitignored)
-├── local/                 # Per-machine customization (gitignored)
-└── tmp/                   # Shared scratch — contents gitignored
+│   ├── bootstrap.sh          # One-shot clone setup (child repos + git hooks)
+│   ├── build-indexes.sh      # Rebuilds all knowledge repo indexes
+│   ├── knowledge.py          # Stdlib CLI: index, query, lint, sources
+│   ├── githooks/pre-commit   # Engine-agnostic protected-path + secret-diff gate
+│   ├── hooks/                # 7 lightweight Claude Code hooks + tests/
+│   ├── repos/                # register-repo.sh, sync-repos.sh
+│   ├── session/              # health_check.sh
+│   ├── utils/                # commit-paths, checkpoint, push-logs, secret refs, logging
+│   └── validate/             # validate_repo, validate_skills, validate_rotation_register, test_spawn
+├── templates/                # Seed files for knowledge repos & handoffs
+├── repos/<name>-knowledge/   # Dedicated knowledge repo (progress, handoffs, wiki, research)
+├── secrets/                  # Protected path config (.secretpaths; contents gitignored)
+├── local/                    # Machine-local customization (gitignored)
+└── tmp/                      # Shared throwaway scratch (gitignored contents)
 ```
 
-> **Note**: `CLAUDE.md`, `CODEX.md` and `.claude/` (settings, skills, commands)
-> are **tracked in git**. A clone has working hooks and every skill immediately —
-> nothing is generated, and adding a skill later reaches collaborators through a
-> plain `git pull`. Only `.claude/settings.local.json` stays machine-local.
+## Security & Safety Out of the Box
 
-## Knowledge Repo
+Full reference: [`docs/guides/security.md`](docs/guides/security.md) and [`docs/guides/secrets-policy.md`](docs/guides/secrets-policy.md).
 
-Every initialized project gets a dedicated **knowledge repo** at
-`repos/<project>-knowledge/`. This is a separate git repository with no branch
-protections, so all team members can push session logs freely — even when the
-root repo has required reviews or CI gates.
+### Runtime Hooks (`.claude/settings.json` — 7 hooks, zero hot-path bloat)
 
-The knowledge repo contains:
+| Hook | Event | Purpose |
+|---|---|---|
+| `session-start.sh` | `SessionStart` | Read-only orientation: stale-clone & missing-repo warnings, capped `facts.md` (≤40 lines), guided-init check. Never switches git branches. |
+| `check_secrets_read.sh` | `PreToolUse` (`Read\|Glob\|Grep\|Bash`) | Blocks agent reads of protected paths in `secrets/.secretpaths` |
+| `check_filesystem_path.sh` | `PreToolUse` (`Write\|Edit`) | Blocks writes outside the project root (CWD-independent, `..`-normalized) |
+| `pre-edit-guard.sh` | `PreToolUse` (`Write\|Edit`) | Scans written content for secrets; blocks root `logs/`/`notes/`/`knowledge/` writes in split mode; enforces `MAINTAINERS.json` & per-user isolation in team mode |
+| `check_destructive_git.sh` | `PreToolUse` (`Bash`) | Blocks `git reset --hard`, `git clean -f`, unleased `git push --force`, `git checkout -- .` |
+| `check_test_safety.sh` | `PreToolUse` (`Bash`) | Caps `pytest -n` parallelism (`TEST_MAX_WORKERS`, default 16) |
+| `check_clone_destination.sh` | `PreToolUse` (`Bash`) | Blocks `git clone` / `git worktree add` landing outside the project |
 
-| Directory | Contents |
-|-----------|----------|
-| `logs/audit/<user>/` | Per-user audit trails |
-| `logs/progress/<user>/` | Daily session progress reports |
-| `logs/agent_audit.log` | Append-only audit trail (JSONL) |
-| `notes/<user>/handoffs/` | Work tracking documents (active/completed) |
-| `notes/<user>/research/` | Per-member research intake (promoted to master by maintainers) |
-| `notes/<user>/facts.md` | Cross-session facts cache |
-| `wiki/` | The compiled wiki, shared by all users (INDEX.md, STALENESS.md generated) |
+### Engine-Agnostic Enforcement (Claude Code, Codex, Antigravity, Humans)
 
-The knowledge repo is registered as a child repo and discovered via
-`.archetype-manifest.json` → `log_repo_name` → `repos/<name>`.
+- **Git `pre-commit`** (`scripts/githooks/pre-commit`, installed by `scripts/bootstrap.sh`): blocks committing protected paths and scans staged added lines for credential patterns (`scripts/utils/scan-staged-secrets.sh`).
+- **CI backstops**: `.github/workflows/protected-paths.yml` blocks protected files server-side; `.github/CODEOWNERS` + branch protection gates edits to hooks, validators, workflows, and `AGENTS.md`.
+- **Keystore & rotation register**: `docs/guides/secrets-policy.md`, `scripts/utils/check_secret_refs.sh`, `docs/rotation-register.json`, and `scripts/validate/validate_rotation_register.py`.
+- **Multi-session commit helper**: `scripts/utils/commit-paths.sh -m "<msg>" -- <files>` commits exact paths through a private `GIT_INDEX_FILE` so concurrent sessions never clobber each other's index.
 
-## Hooks
+## Knowledge Repo & Skills
 
-Hooks enforce policy during agent sessions. Six are wired by default in
-`.claude/settings.json`:
-
-| Hook | Trigger | Purpose |
-|------|---------|---------|
-| `session-start.sh` | SessionStart | Resolve user, branch, load context |
-| `session-end.sh` | SessionEnd | Write progress, push to knowledge repo |
-| `check_secrets_read.sh` | PreToolUse (Read) | Block reads of protected paths |
-| `check_filesystem_path.sh` | PreToolUse (Write) | Prevent writes outside project |
-| `post-tool-use-audit.sh` | PostToolUse | Append-only audit trail |
-| `check_clone_destination.sh` | PreToolUse (Bash) | Block clones/worktrees landing outside the project |
-
-Ten more ship in `scripts/hooks/` but are not wired by default (edit guard,
-schema enforcement, correction detection, etc.). Enable them via
-`.claude/settings.json` or the init wizard. See `scripts/hooks/README.md`.
-
-All hook commands use the `${CLAUDE_PROJECT_DIR:-.}/` prefix for reliable path
-resolution regardless of working directory.
-
-## Security Out of the Box
-
-Root-archetype ships defensive measures so that any clone has a working
-agent-safety baseline before customization. Full reference:
-[`docs/guides/security.md`](docs/guides/security.md).
-
-| Layer | Mechanism | Where |
-|-------|-----------|-------|
-| **Read-side secret protection** | Block agent reads of protected paths | `scripts/hooks/check_secrets_read.sh` (default-on) |
-| **Write-side filesystem boundary** | Prevent writes outside the project tree | `scripts/hooks/check_filesystem_path.sh` (default-on) |
-| **Pre-write secret scan** | Scan staged content for credential patterns | `scripts/hooks/pre-edit-guard.sh` + `lib/secret-patterns.txt` |
-| **Tool pinning** | Hooks resolve `git`/`jq`/`python3`/… via pinned absolute paths instead of `$PATH` | `scripts/hooks/lib/tools.lock` + `hook_resolve_tool` |
-| **Hook/validator drift detection** | sha256-locked tree of `scripts/hooks/` + `scripts/validate/`; tampering fails CI | `HOOKS.lock` + `scripts/validate/validate_hooks_lock.sh` |
-| **Dry-run / argv mode** | Print the launch chain (paths, env, tools, planned writes) without side effects | `session-start.sh --argv`, `session_init.sh --argv` |
-| **Append-only audit trail** | Every tool call logged | `scripts/hooks/post-tool-use-audit.sh` + `scripts/utils/agent_log.sh` (default-on) |
-| **Bounded test execution** | Caps for parallelism/timeouts on agent-issued test runs | `scripts/hooks/check_test_safety.sh` |
-| **Keystore policy** | Tier-1 values from a keystore at runtime; references at rest; per-exec resolution | `docs/guides/secrets-policy.md` + `scripts/utils/check_secret_refs.sh` |
-| **Rotation register** | Inventory of credentials and temporary grants; overdue rotation or expired grant fails CI | `docs/rotation-register.json` + `scripts/validate/validate_rotation_register.py` |
-| **Schema/structure invariants** | Agent role + skill + doc-drift validators | `scripts/validate/*.py` |
-| **Session isolation** | Each session runs on its own branch; identity persisted to `.session-identity` | `scripts/hooks/session-start.sh` |
-| **Per-user log/notes scoping** | Cross-session writes routed under `notes/<user>/`, `logs/progress/<user>/` | `lib/log-repo.sh`, `hook_ensure_log_dirs` |
-| **Strict mode escape hatch** | `ARCHETYPE_HOOK_TOOLS_STRICT=1` makes unpinned tools fail hard | env var, see `hook_resolve_tool` |
-
-**One-time setup after cloning:**
+Every initialized project gets `repos/<project>-knowledge/` — a separate git repo with no branch protection so progress logs, handoffs, research notes, and compiled wiki pages push cleanly without polluting root repo history:
 
 ```bash
-scripts/hooks/lib/tools-init.sh        # generate per-installation tools.lock
-scripts/validate/update_hooks_lock.sh  # generate HOOKS.lock for this checkout
+python3 scripts/knowledge.py index                 # Rebuild progress, notes, handoff & wiki indexes
+python3 scripts/knowledge.py query "<topic>" --human  # Search compiled wiki, handoffs & research
+python3 scripts/knowledge.py lint                  # Check handoff status, orphans & broken links
+bash scripts/utils/checkpoint.sh "<summary>"       # Fast mid-session progress log + index + push
+bash scripts/utils/push-logs.sh                    # Pull-rebase and push knowledge repo
 ```
 
-After upgrades or hook edits, treat both as security events — re-run them
-deliberately and review the diffs before committing.
+Tracked skills under `.claude/skills/<name>/SKILL.md` (usable by all engines):
 
-## Skills
-
-Skills are reusable methodology definitions that agents load on demand.
-Skills live at `.claude/skills/{name}/SKILL.md` — that file is the skill, not a
-wrapper. Catalog: `.claude/skills/DISCOVERY.md`.
-
-| Skill | Trigger |
-|-------|---------|
-| `project-wiki` | "lint KB", "compile wiki", "what do we know about X" |
-| `research-intake` | "research intake", "ingest this" |
-| `safe-commit` | "safe commit", "commit with checks" |
-| `simplify` | "simplify", "review code", "clean up" |
-| `new-skill` | "create a skill", "scaffold skill" |
-| `new-handoff` | "new handoff", "track work item" |
-| `init-wizard` | Automatic when `.needs-init` exists |
-| `wrap-up` | "wrap up", mid-session save, checkpoint progress |
-
-## Knowledge Management
-
-Everyone produces into the knowledge repo — notes, progress reports, research
-intake — and the compile step distils those per-user streams into the shared
-wiki **in the same repo**. Nothing is compiled into the root repo: the wiki is
-data, and data lives where every team member can push.
-
-```
- repos/<project>-knowledge/ (any team member)
-┌─────────────────────────────┐
-│ notes/<user>/handoffs/      │
-│ notes/<user>/plans/         │──┐
-│ notes/<user>/research/      │  │
-│ logs/progress/<user>/       │  │
-└─────────────────────────────┘  │
-                                 v
-              ┌───────────────────────┐
-              │ /project-wiki compile │
-              └──────────┬────────────┘
-                         v
-┌─────────────────────────────┐
-│ wiki/                       │  compiled articles + INDEX.md + STALENESS.md
-│ (same repo, shared by all)  │  categories from wiki/taxonomy.yaml (same repo)
-└─────────────────────────────┘
-```
-
-- **Write to**: `<knowledge-repo>/notes/<your-username>/`, `<knowledge-repo>/logs/progress/<your-username>/`
-- **Research intake**: `/research-intake` → `<knowledge-repo>/notes/<username>/research/`
-- **Compile**: `/project-wiki compile` → `<knowledge-repo>/wiki/` (never the root repo)
-
-## Wiki — How to Use, Modify, and Personalize Root-Archetype
-
-[`knowledge/wiki/`](knowledge/wiki/) is reference documentation about
-root-archetype itself, for anyone cloning it to build a new root repo. It is
-**archetype-internal**: `init-project.sh` excludes `knowledge/` in its entirety
-from spawned projects (their taxonomy is seeded into the knowledge repo), so it is
-also a safe home for progress and handoffs on archetype development. Each page
-indexes the source-of-truth files in this repo (`scripts/`, `.claude/skills/`,
-`docs/guides/`) and links external references where useful.
-
-| Page | Topic |
-|------|-------|
-| [Project Initialization & Setup](knowledge/wiki/project-initialization.md) | `init-project.sh` quick / guided modes, the `init-wizard` skill |
-| [Engine-Neutral Architecture](knowledge/wiki/engine-neutral-architecture.md) | how the same scaffold runs under Claude Code, Codex, or future engines |
-| [Hook System & Governance Enforcement](knowledge/wiki/hook-system-governance.md) | hook events, default vs optional, CWD-independent invocation |
-| [Security & Hardening](knowledge/wiki/security-hardening.md) | tool pinning, drift detection, dry-run mode, threat model |
-| [Agent Roles & Engineering Standards](knowledge/wiki/agent-roles-standards.md) | 6-section role schema, instruction budget, harness patterns |
-| [Documentation & Governance Hygiene](knowledge/wiki/documentation-governance.md) | `AGENT.md` / README conventions, KB linting, drift validators |
-| [Knowledge Compilation Pipeline](knowledge/wiki/knowledge-compilation-pipeline.md) | two-tier flow from per-user logs/notes to compiled wiki |
-| [Operations: Logging, Audit, and Log Push](knowledge/wiki/operations-logging-audit.md) | audit trail, `agent_log.sh`, `push-logs.sh` worktree pattern |
-| [Multi-Repo Coordination & Child Repos](knowledge/wiki/multi-repo-coordination.md) | registering, syncing, discovering agents across governed children |
-| [Skills Framework & Design Patterns](knowledge/wiki/skills-framework.md) | progressive disclosure, trigger-spec descriptions, adding new skills |
-
-The full index lives at [`knowledge/wiki/README.md`](knowledge/wiki/README.md).
-
-## Child Repo Management
-
-The root repo governs child repos hierarchically. Shared policy, roles, and
-knowledge flow downward. Each child repo stays self-contained — the root adds
-cross-repo awareness, not coupling.
-
-```
-        ┌─────────────────────────┐
-        │     root-archetype       │
-        │  shared policy & roles   │
-        │  knowledge/wiki/         │
-        │  agents/registry.json    │
-        └──┬────────┬────────┬────┘
-           │        │        │
-     ┌─────┴──┐ ┌───┴────┐ ┌─┴──────┐
-     │  api/  │ │  web/  │ │ infra/ │
-     │AGENT   │ │AGENT   │ │AGENT   │
-     │.md     │ │.md     │ │.md     │
-     └────────┘ └────────┘ └────────┘
-     child repo  child repo  child repo
-```
-
-```bash
-scripts/repos/register-repo.sh <name> <path>       # Register a child repo
-scripts/repos/register-repo.sh <name> <path> \
-  --no-scaffold                                     # Register without agent scaffolding
-scripts/repos/scan-agents.sh                        # Discover agents across repos
-scripts/repos/sync-repos.sh                         # Pull all registered repos
-```
-
-Registered repos get a seeded `CLAUDE.md` and agent role file if they don't
-already have one (unless `--no-scaffold` is passed). Repos inside `repos/` are
-detected as physical directories; external repos are symlinked.
+| Skill | Purpose |
+|---|---|
+| `wrap-up` | Explicit end-of-session progress, handoff, index, and registered-repo survey |
+| `safe-commit` | Secret-scanned, branch-aware explicit-path commits |
+| `simplify` | Review recently changed code for clarity and unnecessary complexity |
+| `project-wiki` | Query, lint, compile, create, and refresh compiled wiki articles |
+| `research-intake` | Ingest high-signal external sources tied to concrete project questions |
+| `init-wizard` | Interactive post-init walkthrough (triggered by `--guided` / `.needs-init`) |
 
 ## Validation
 
 ```bash
-python3 scripts/validate/validate_agents_structure.py    # Role file schema
-python3 scripts/validate/validate_document_drift.py      # Structural integrity
-python3 scripts/validate/validate_claude_md_consistency.py  # Instruction file refs
-python3 scripts/validate/validate_skills.py              # Skill standards
-python3 scripts/validate/validate_rotation_register.py   # Credential rotation clock
+bash scripts/session/health_check.sh
+python3 scripts/validate/validate_repo.py
+python3 scripts/validate/validate_skills.py
+python3 scripts/validate/validate_rotation_register.py
+bash scripts/validate/validate_hook_syntax.sh
+bash scripts/validate/test_spawn.sh
 ```
 
 ## License

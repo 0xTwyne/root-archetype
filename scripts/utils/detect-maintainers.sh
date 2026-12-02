@@ -37,7 +37,7 @@ add_maintainer() {
     #
     # The last test used to be `*[bot]*`, which is a glob BRACKET EXPRESSION: it
     # matches any address containing the letter b, o or t. That is almost every
-    # address there is — "margot@margotbits.com" and "alice@example.com" were
+    # address there is — "bob@personal.org" and "alice@example.com" were
     # both discarded as bots, so detection returned {} for real repositories and
     # repo_maintainers was never populated by anything. Bracket the literal
     # characters instead.
