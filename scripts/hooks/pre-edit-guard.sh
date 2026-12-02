@@ -91,7 +91,7 @@ fi
 # --- Team-only checks: per-user isolation + MAINTAINERS.json trust boundary ---
 COLLAB_MODE="$(hook_collab_mode "$PROJECT_DIR" 2>/dev/null || echo team)"
 if [[ "$COLLAB_MODE" != "team" ]]; then
-  [[ -n "$CONTEXT" ]] && hook_warn "$CONTEXT"
+  [[ -n "$CONTEXT" ]] && hook_warn PreToolUse "$CONTEXT"
   hook_silent
 fi
 
@@ -113,7 +113,7 @@ fi
 
 # --- 4. Trust-boundary & config protection (team mode) ---
 if [[ ! -f "$MAINTAINERS_FILE" ]]; then
-  [[ -n "$CONTEXT" ]] && hook_warn "$CONTEXT"
+  [[ -n "$CONTEXT" ]] && hook_warn PreToolUse "$CONTEXT"
   hook_silent
 fi
 
@@ -166,7 +166,7 @@ if [[ "$IS_CORE" == "true" ]]; then
     | unique | .[]' "$MAINTAINERS_FILE" 2>/dev/null || true)
 
   if [[ "$IS_MAINTAINER" == "true" ]]; then
-    [[ -n "$CONTEXT" ]] && hook_warn "$CONTEXT"
+    [[ -n "$CONTEXT" ]] && hook_warn PreToolUse "$CONTEXT"
     hook_silent
   fi
 
@@ -193,5 +193,5 @@ if [[ "$IS_CORE" == "true" ]]; then
   add_context "WARNING: You are editing a core file of ${_WHOSE}, maintained by ${MAINTAINER_LIST}."
 fi
 
-[[ -n "$CONTEXT" ]] && hook_warn "$CONTEXT"
+[[ -n "$CONTEXT" ]] && hook_warn PreToolUse "$CONTEXT"
 hook_silent

@@ -75,20 +75,69 @@ def _git_output(repo: Path, args: list[str]) -> str:
     return ""
 
 
-def _git_last_date(repo: Path, path: Path) -> str:
-    out = _git_output(repo, ["log", "-1", "--format=%cs", "--", str(path)])
-    if out:
-        return out
+_SHALLOW_CACHE: dict[Path, bool] = {}
+_BATCH_DATE_CACHE: dict[tuple[Path, str], tuple[dict[str, str], dict[str, str]]] = {}
+
+
+def _is_shallow_repo(repo: Path) -> bool:
+    key = repo.resolve()
+    if key not in _SHALLOW_CACHE:
+        _SHALLOW_CACHE[key] = _git_output(key, ["rev-parse", "--is-shallow-repository"]) == "true"
+    return _SHALLOW_CACHE[key]
+
+
+def _git_batch_dates(repo: Path, subdir: str = ".") -> tuple[dict[str, str], dict[str, str]]:
+    """Return (last_dates, first_dates) for repo-relative paths via one git log walk."""
+    key = (repo.resolve(), subdir)
+    if key in _BATCH_DATE_CACHE:
+        return _BATCH_DATE_CACHE[key]
+    last_dates: dict[str, str] = {}
+    first_dates: dict[str, str] = {}
+    if _is_shallow_repo(repo):
+        _BATCH_DATE_CACHE[key] = (last_dates, first_dates)
+        return last_dates, first_dates
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(repo), "log", "--format=__DATE__%cs", "--name-only", "--", subdir],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        if proc.returncode == 0:
+            cur_date = ""
+            for raw in proc.stdout.splitlines():
+                if raw.startswith("__DATE__"):
+                    cur_date = raw[len("__DATE__"):].strip()
+                elif raw and cur_date:
+                    if raw not in last_dates:
+                        last_dates[raw] = cur_date
+                    first_dates[raw] = cur_date
+    except (OSError, subprocess.SubprocessError):
+        pass
+    _BATCH_DATE_CACHE[key] = (last_dates, first_dates)
+    return last_dates, first_dates
+
+
+def _mtime_date(path: Path) -> str:
     try:
         return datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc).strftime("%Y-%m-%d")
     except OSError:
         return "unknown"
 
 
+def _git_last_date(repo: Path, path: Path) -> str:
+    if not _is_shallow_repo(repo):
+        out = _git_output(repo, ["log", "-1", "--format=%cs", "--", str(path)])
+        if out:
+            return out
+    return _mtime_date(path)
+
+
 def _git_created_date(repo: Path, path: Path) -> str:
-    out = _git_output(repo, ["log", "--diff-filter=A", "--format=%ad", "--date=short", "--", str(path)])
-    if out:
-        return out.splitlines()[-1].strip()
+    if not _is_shallow_repo(repo):
+        out = _git_output(repo, ["log", "--diff-filter=A", "--format=%ad", "--date=short", "--", str(path)])
+        if out:
+            return out.splitlines()[-1].strip()
     return _git_last_date(repo, path)
 
 
@@ -233,7 +282,8 @@ def _build_progress_index(know: Path) -> str:
     entries: list[tuple[str, str, str, str]] = []
     users: set[str] = set()
     for rep in reports:
-        user = rep.parent.name
+        rel_rep = rep.relative_to(prog_dir)
+        user = rel_rep.parts[0] if len(rel_rep.parts) > 1 else "unknown"
         users.add(user)
         dt = rep.stem.split("_")[0]
         text = rep.read_text(encoding="utf-8", errors="replace")
@@ -253,7 +303,7 @@ def _build_progress_index(know: Path) -> str:
             summary = _first_h1(text, rep.stem)
         if len(summary) > 120:
             summary = summary[:117] + "..."
-        entries.append((dt, user, rep.name, summary.replace("|", "\\|")))
+        entries.append((dt, user, rel_rep.as_posix(), summary.replace("|", "\\|")))
 
     entries.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
     recent = [e for e in entries if e[0] >= cutoff]
@@ -269,8 +319,8 @@ def _build_progress_index(know: Path) -> str:
     ]
     if recent:
         lines.extend(["| Date | User | Summary |", "|------|------|---------|"])
-        for dt, user, fname, summary in recent:
-            lines.append(f"| {dt} | {user} | [{summary}]({user}/{fname}) |")
+        for dt, user, rel_link, summary in recent:
+            lines.append(f"| {dt} | {user} | [{summary}]({rel_link}) |")
     else:
         lines.append("No reports in the last 14 days.")
     if older:
@@ -285,7 +335,11 @@ def _build_notes_index(know: Path) -> str:
     notes_dir = know / "notes"
     if not notes_dir.is_dir():
         return "notes: skipped (no notes/)"
+    if _is_shallow_repo(know):
+        print("knowledge index: shallow clone detected — skipping notes/INDEX.md date rewrite", file=sys.stderr)
+        return "notes: skipped (shallow clone)"
 
+    last_dates, _ = _git_batch_dates(know, "notes")
     rows: list[tuple[str, str, str, str, str]] = []
     for f in sorted(notes_dir.rglob("*.md")):
         if f.name in SKIP_NOTE_FILES:
@@ -301,7 +355,8 @@ def _build_notes_index(know: Path) -> str:
             cat = "/".join(parts[1:-1]) or "general"
         text = f.read_text(encoding="utf-8", errors="replace")
         title = _first_h1(text, f.stem)[:100].replace("|", "\\|")
-        mod = _git_last_date(know, f)
+        repo_rel = f.relative_to(know).as_posix()
+        mod = last_dates.get(repo_rel) or _mtime_date(f)
         rows.append((user, cat, mod, rel.as_posix(), title))
 
     rows.sort(key=lambda r: (r[0], r[2]), reverse=False)
@@ -338,6 +393,7 @@ def _build_handoff_index(know: Path) -> str:
     if not notes_dir.is_dir():
         return "handoffs: skipped"
 
+    _, first_dates = _git_batch_dates(know, "notes")
     entries: list[dict[str, str]] = []
     for f in sorted(notes_dir.rglob("*.md")):
         if f.name in SKIP_NOTE_FILES:
@@ -372,7 +428,8 @@ def _build_handoff_index(know: Path) -> str:
         elif m_fn:
             created = m_fn.group(1)
         else:
-            created = _git_created_date(know, f)
+            repo_rel = f.relative_to(know).as_posix()
+            created = first_dates.get(repo_rel) or _mtime_date(f)
 
         entries.append({
             "user": user,
@@ -408,7 +465,12 @@ def _build_wiki_index(root: Path, know: Path) -> str:
     wiki_dir = know / "wiki"
     if not wiki_dir.is_dir():
         return "wiki: skipped (no wiki/)"
+    if _is_shallow_repo(know):
+        print("knowledge index: shallow clone detected — skipping wiki/STALENESS.md & wiki/INDEX.md date rewrite", file=sys.stderr)
+        return "wiki: skipped (shallow clone)"
 
+    know_resolved = know.resolve()
+    know_last_dates, _ = _git_batch_dates(know_resolved, ".")
     articles: list[dict[str, Any]] = []
     stale_items: list[tuple[str, str, str, list[tuple[str, str]]]] = []
     scope_map: dict[str, list[tuple[str, str]]] = {}
@@ -440,10 +502,18 @@ def _build_wiki_index(root: Path, know: Path) -> str:
             for src in sources:
                 if not src or src.startswith(("http://", "https://")):
                     continue
-                resolved = (root / src).resolve()
+                resolved = (f.parent / src).resolve()
+                if not resolved.is_file():
+                    resolved = (root / src).resolve()
                 if not resolved.is_file():
                     continue
-                src_date = _git_output(resolved.parent, ["log", "-1", "--format=%cs", "--", str(resolved)])
+                try:
+                    know_rel = resolved.relative_to(know_resolved).as_posix()
+                    src_date = know_last_dates.get(know_rel, "")
+                except ValueError:
+                    if _is_shallow_repo(resolved.parent):
+                        continue
+                    src_date = _git_output(resolved.parent, ["log", "-1", "--format=%cs", "--", str(resolved)])
                 if src_date and src_date > updated:
                     changed_sources.append((src, src_date))
 

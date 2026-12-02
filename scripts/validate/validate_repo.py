@@ -19,6 +19,11 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 AGENTS_MAX_BYTES = 24_000
+SKILL_FRONTMATTER_MAX_BYTES = 8_000
+VALID_HOOK_EVENTS = (
+    "PreToolUse", "PostToolUse", "UserPromptSubmit",
+    "SessionStart", "SubagentStart", "Stop", "SubagentStop",
+)
 
 REQUIRED_DIRS = [
     "agents/shared",
@@ -204,10 +209,59 @@ def check_doc_references() -> list[str]:
     return errors
 
 
+def check_skill_frontmatter_budget() -> list[str]:
+    skills_dir = REPO_ROOT / ".claude" / "skills"
+    if not skills_dir.is_dir():
+        return []
+    total = 0
+    for skill_md in sorted(skills_dir.glob("*/SKILL.md")):
+        txt = skill_md.read_text(encoding="utf-8", errors="replace")
+        m = re.match(r"^---\n(.*?)\n---\n", txt, re.S)
+        if m:
+            total += len(m.group(1).encode("utf-8"))
+    if total > SKILL_FRONTMATTER_MAX_BYTES:
+        return [
+            f".claude/skills/ frontmatter totals {total} bytes "
+            f"(exceeds {SKILL_FRONTMATTER_MAX_BYTES}-byte per-turn context budget; move repo-specific skills to child repos)"
+        ]
+    return []
+
+
+def check_hook_envelopes() -> list[str]:
+    """Prevent regression to bare top-level {"additionalContext": ...} (silently dropped by harnesses)."""
+    hooks_dir = REPO_ROOT / "scripts" / "hooks"
+    if not hooks_dir.is_dir():
+        return []
+    errors: list[str] = []
+    ev_pat = "|".join(VALID_HOOK_EVENTS)
+    for sh in sorted(hooks_dir.rglob("*.sh")):
+        rel = sh.relative_to(REPO_ROOT).as_posix()
+        if "/tests/" in rel:
+            continue
+        for lineno, raw in enumerate(sh.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            stripped = raw.lstrip()
+            if stripped.startswith("#"):
+                continue
+            if re.search(r'\{"?additionalContext"?\s*:', raw) and "hookSpecificOutput" not in raw:
+                errors.append(f"{rel}:{lineno}: bare top-level additionalContext (wrap in hookSpecificOutput via hook_warn/hook_emit_context)")
+            if rel.endswith("/hook-utils.sh"):
+                continue
+            if re.search(r"(^|[;&|({\s])hook_(warn|emit_context)\s", raw):
+                if re.search(r"declare\s+-[fF]\s+hook_(warn|emit_context)\b", raw):
+                    continue
+                if re.search(r"hook_(warn|emit_context)\(\)", raw):
+                    continue
+                if not re.search(rf'hook_(warn|emit_context)\s+"?({ev_pat})"?\b', raw):
+                    errors.append(f"{rel}:{lineno}: hook_warn/hook_emit_context call missing hook event name as first argument")
+    return errors
+
+
 def main() -> int:
     errors: list[str] = []
     errors.extend(check_structure())
     errors.extend(check_settings_hooks())
+    errors.extend(check_skill_frontmatter_budget())
+    errors.extend(check_hook_envelopes())
     errors.extend(check_doc_references())
 
     if errors:

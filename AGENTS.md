@@ -16,6 +16,7 @@ Umbrella governance repository for cross-repo coordination, safety guards, and s
 ## Operating Discipline & Token Economy
 
 - **Act, don't defer.** The default is to complete the work. Before deferring or listing an "open item", name in one sentence the specific decision only the operator can make or the external blocker you are waiting on. Find a bug → fix it. Find a gap → close it.
+- **Verify before asserting.** Never state "we have X", "production uses X", or "the team standard is X" without checking a tracked config/file or asking the operator. Cite concrete file paths or sources for factual claims.
 - **Keep sessions lean.** Cost scales with `context size × turn count`. Checkpoint and rotate to a fresh session rather than letting a single session grow unbounded.
 - **Never poll in a loop** (`sleep` / `while` / `until`). Run one blocking command or use background notifications.
 - **Route subagents cheaply and cleanly (basic fan-out policy):**
@@ -30,8 +31,8 @@ Umbrella governance repository for cross-repo coordination, safety guards, and s
 
 ### Git & Multi-Session Safety
 - Multiple sessions or harnesses may share this checkout. Commit explicit paths with `bash scripts/utils/commit-paths.sh -m "<msg>" -- <files>` (uses a private `GIT_INDEX_FILE` seeded from `HEAD` so concurrent sessions never cross-contaminate staged files).
-- **Never** run `git add -A`, `git stash`, `git reset --hard`, `git clean -f`, or `git push --force` in a shared repository.
-- Engine-agnostic pre-commit guard (`scripts/githooks/pre-commit`, installed by `bash scripts/bootstrap.sh`) blocks protected files and staged secrets across all harnesses and human commits.
+- **Never** run `git add -A`, `git stash`, `git reset --hard`, `git clean -f`, or `git push --force` in a shared repository. In team mode, never run `gh pr merge` / `gh pr ready` or push directly to `main`/`master` outside the knowledge repo.
+- Engine-agnostic pre-commit guard (`scripts/githooks/pre-commit`, installed by `bash scripts/bootstrap.sh`) blocks protected files, staged secrets, and oversized binary/dataset bloat (>5 MB or >500 files) across all harnesses and human commits.
 
 ### Secrets & Credentials
 - Full policy: `docs/guides/secrets-policy.md`. Tier-1 credentials come from a keystore at runtime — never from plaintext files, `.env`, or `secrets/`.

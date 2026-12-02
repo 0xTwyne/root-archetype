@@ -86,19 +86,20 @@ Full reference: [`docs/guides/security.md`](docs/guides/security.md) and [`docs/
 | Hook | Event | Purpose |
 |---|---|---|
 | `session-start.sh` | `SessionStart` | Read-only orientation: stale-clone & missing-repo warnings, capped `facts.md` (≤40 lines), guided-init check. Never switches git branches. |
-| `check_secrets_read.sh` | `PreToolUse` (`Read\|Glob\|Grep\|Bash`) | Blocks agent reads of protected paths in `secrets/.secretpaths` |
+| `check_secrets_read.sh` | `PreToolUse` (`Read\|Glob\|Grep\|Bash`) | Blocks agent reads of protected paths in `secrets/.secretpaths` (exempting safe `*.env.example`/`.template` files) |
 | `check_filesystem_path.sh` | `PreToolUse` (`Write\|Edit`) | Blocks writes outside the project root (CWD-independent, `..`-normalized) |
 | `pre-edit-guard.sh` | `PreToolUse` (`Write\|Edit`) | Scans written content for secrets; blocks root `logs/`/`notes/`/`knowledge/` writes in split mode; enforces `MAINTAINERS.json` & per-user isolation in team mode |
-| `check_destructive_git.sh` | `PreToolUse` (`Bash`) | Blocks `git reset --hard`, `git clean -f`, unleased `git push --force`, `git checkout -- .` |
+| `check_destructive_git.sh` | `PreToolUse` (`Bash`) | Blocks `git reset --hard`, `git clean -f`, unleased `git push --force`, `git checkout -- .`; in team mode also blocks `gh pr merge`/`ready` and direct push to `main`/`master` (outside knowledge repo) |
 | `check_test_safety.sh` | `PreToolUse` (`Bash`) | Caps `pytest -n` parallelism (`TEST_MAX_WORKERS`, default 16) |
 | `check_clone_destination.sh` | `PreToolUse` (`Bash`) | Blocks `git clone` / `git worktree add` landing outside the project |
 
 ### Engine-Agnostic Enforcement (Claude Code, Codex, Antigravity, Humans)
 
-- **Git `pre-commit`** (`scripts/githooks/pre-commit`, installed by `scripts/bootstrap.sh`): blocks committing protected paths and scans staged added lines for credential patterns (`scripts/utils/scan-staged-secrets.sh`).
+- **Git `pre-commit`** (`scripts/githooks/pre-commit`, installed by `scripts/bootstrap.sh`): blocks protected paths, scans staged added lines for credential patterns (`scripts/utils/scan-staged-secrets.sh`), and blocks oversized binary/dataset bloat (>5 MB blobs or >500 staged files). Spawned knowledge repos also get a lightweight bloat + secret `pre-commit` guard.
 - **CI backstops**: `.github/workflows/protected-paths.yml` blocks protected files server-side; `.github/CODEOWNERS` + branch protection gates edits to hooks, validators, workflows, and `AGENTS.md`.
 - **Keystore & rotation register**: `docs/guides/secrets-policy.md`, `scripts/utils/check_secret_refs.sh`, `docs/rotation-register.json`, and `scripts/validate/validate_rotation_register.py`.
 - **Multi-session commit helper**: `scripts/utils/commit-paths.sh -m "<msg>" -- <files>` commits exact paths through a private `GIT_INDEX_FILE` so concurrent sessions never clobber each other's index.
+- **Optional multi-tier clearance guide**: for organizations that need separate partner / internal / restricted knowledge repos, see [`docs/guides/multi-tier-knowledge.md`](docs/guides/multi-tier-knowledge.md) (opt-in; single knowledge repo remains the default).
 
 ## Knowledge Repo & Skills
 

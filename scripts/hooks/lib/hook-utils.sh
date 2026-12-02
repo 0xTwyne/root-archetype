@@ -20,11 +20,35 @@ hook_block() {
   exit 2
 }
 
+# --- Context-injection envelope (no exit) ---
+# Both Claude Code and Codex silently ignore bare top-level {"additionalContext": ...}.
+# Context reaches the agent ONLY via:
+#   {"hookSpecificOutput":{"hookEventName":"<Event>","additionalContext":"..."}}
+# For Stop/SubagentStop (or when event is omitted), emit {"systemMessage": ...}.
+hook_emit_context() {
+  local event="${1:-}"
+  local context="${2:-}"
+  if [[ -z "$context" ]]; then
+    context="$event"
+    event=""
+  fi
+  [[ -n "$context" ]] || return 0
+  case "$event" in
+    PreToolUse|PostToolUse|UserPromptSubmit|SessionStart|SubagentStart)
+      jq -cn --arg ev "$event" --arg ctx "$context" \
+        '{"hookSpecificOutput":{"hookEventName":$ev,"additionalContext":$ctx}}'
+      ;;
+    *)
+      jq -cn --arg msg "$context" '{"systemMessage":$msg}'
+      ;;
+  esac
+}
+
 # --- Non-blocking warning ---
-# Emits additionalContext JSON on stdout and exits 0.
+# Usage: hook_warn <HookEventName> <context>
+# Emits the proper harness context envelope on stdout and exits 0.
 hook_warn() {
-  local context="${1:?hook_warn requires context}"
-  jq -cn --arg ctx "$context" '{"additionalContext":$ctx}'
+  hook_emit_context "$@"
   exit 0
 }
 

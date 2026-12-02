@@ -45,6 +45,7 @@ jobs:
               [[ -z "$f" ]] && continue
               [[ "$f" == "secrets/.secretpaths" || "$f" == "secrets/.gitkeep" ]] && continue
               base="$(basename "$f")"
+              case "$base" in *.env.example|*.env.template|*.env.*.example|*.env.*.template|.env.example|.env.template|.env.*.example|.env.*.template) continue ;; esac
               case "$f" in $pattern) echo "::error file=$f::matches protected pattern '$pattern'"; BLOCKED=1;; esac
               if [[ "$pattern" != */* ]]; then
                 case "$base" in $pattern) echo "::error file=$f::matches protected pattern '$pattern'"; BLOCKED=1;; esac
