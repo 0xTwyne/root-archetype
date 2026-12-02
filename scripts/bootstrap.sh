@@ -115,6 +115,13 @@ if [[ -d "$ROOT_DIR/scripts/githooks" ]]; then
     warn "could not set core.hooksPath"
   fi
 fi
+_BOOT_LOG_REPO="$(manifest_value '.log_repo_name' '')"
+if [[ -n "$_BOOT_LOG_REPO" && -d "$ROOT_DIR/repos/$_BOOT_LOG_REPO/.githooks" ]]; then
+  git -C "$ROOT_DIR/repos/$_BOOT_LOG_REPO" config core.hooksPath .githooks 2>/dev/null || true
+  git -C "$ROOT_DIR/repos/$_BOOT_LOG_REPO" config core.fileMode false 2>/dev/null || true
+  chmod +x "$ROOT_DIR/repos/$_BOOT_LOG_REPO/.githooks/"* 2>/dev/null || true
+  echo "  knowledge core.hooksPath -> .githooks"
+fi
 echo ""
 
 # --- 3. Verify ---

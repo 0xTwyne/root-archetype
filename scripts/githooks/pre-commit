@@ -5,9 +5,11 @@ set -euo pipefail
 # and human commits alike).
 #
 #   1. Blocks committing files matching secrets/.secretpaths (exempting tracked
-#      metadata secrets/.secretpaths and secrets/.gitkeep).
+#      metadata secrets/.secretpaths and secrets/.gitkeep, plus *.env.example/.template).
 #   2. Runs staged-diff secret scan (scripts/utils/scan-staged-secrets.sh) —
 #      fails closed if secrets match or the scanner is missing.
+#   3. Blocks oversized binary/regenerable bloat (>5 MB blob, >500 staged files,
+#      or unversionable media/archive/dataset extensions).
 #
 # Installed by scripts/bootstrap.sh via: git config core.hooksPath scripts/githooks
 # Emergency bypass (deliberate, visible): ARCHETYPE_SKIP_GUARDS=1 git commit ...
@@ -19,15 +21,15 @@ fi
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 
+if ! mapfile -d '' STAGED_ARR < <(git diff --cached --name-only --diff-filter=ACMR -z); then
+  echo "pre-commit: ERROR — git diff --cached failed; refusing to commit unchecked" >&2
+  exit 1
+fi
+
 # --- 1. Protected-path check on staged file names ---
 PATHS_FILE="$REPO_ROOT/secrets/.secretpaths"
 
-if [[ -f "$PATHS_FILE" ]]; then
-  if ! STAGED_FILES="$(git diff --cached --name-only --diff-filter=ACMR)"; then
-    echo "pre-commit: ERROR — git diff --cached failed; refusing to commit unchecked" >&2
-    exit 1
-  fi
-
+if [[ -f "$PATHS_FILE" && ${#STAGED_ARR[@]} -gt 0 ]]; then
   BLOCKED=0
   while IFS= read -r pattern; do
     pattern="${pattern%%#*}"
@@ -36,12 +38,15 @@ if [[ -f "$PATHS_FILE" ]]; then
     [[ -z "$pattern" ]] && continue
     [[ "$pattern" == "~"* || "$pattern" == /* ]] && continue
 
-    while IFS= read -r f; do
+    for f in "${STAGED_ARR[@]}"; do
       [[ -z "$f" ]] && continue
-      # Tracked config/skeleton files under secrets/ are not secrets themselves
+      # Tracked config/skeleton files & safe env templates are exempt
       [[ "$f" == "secrets/.secretpaths" || "$f" == "secrets/.gitkeep" ]] && continue
-
       base="$(basename "$f")"
+      case "$base" in
+        *.env.example|*.env.template|*.env.*.example|*.env.*.template|.env.example|.env.template|.env.*.example|.env.*.template) continue ;;
+      esac
+
       # shellcheck disable=SC2254
       case "$f" in
         $pattern) echo "pre-commit: BLOCKED — staged file '$f' matches protected pattern '$pattern'" >&2; BLOCKED=1 ;;
@@ -55,7 +60,7 @@ if [[ -f "$PATHS_FILE" ]]; then
       if [[ "$pattern" == */\* && "$f" == "${pattern%\*}"* ]]; then
         echo "pre-commit: BLOCKED — staged file '$f' is under protected dir '${pattern%\*}'" >&2; BLOCKED=1
       fi
-    done <<< "$STAGED_FILES"
+    done
   done < "$PATHS_FILE"
 
   if [[ "$BLOCKED" -eq 1 ]]; then
@@ -73,6 +78,62 @@ fi
 if ! bash "$SCANNER"; then
   echo "pre-commit: staged-diff secret scan failed — commit refused." >&2
   exit 1
+fi
+
+# --- 3. Large-file & binary bloat guard (prevents videos/datasets/vendor dumps in git) ---
+MAX_BLOB_BYTES="${PRECOMMIT_MAX_BLOB_BYTES:-5242880}"       # 5 MB default
+MAX_STAGED_FILES="${PRECOMMIT_MAX_STAGED_FILES:-500}"
+
+if (( ${#STAGED_ARR[@]} > MAX_STAGED_FILES )); then
+  echo "pre-commit: BLOCKED — ${#STAGED_ARR[@]} staged files exceeds cap (${MAX_STAGED_FILES}). Split the commit or unstage generated/vendor files." >&2
+  exit 1
+fi
+
+if (( ${#STAGED_ARR[@]} > 0 )); then
+  BLOAT=0
+  declare -A BLOB_FOR_PATH=()
+  declare -A SIZE_FOR_BLOB=()
+  SHAS=()
+
+  while IFS= read -r -d '' entry; do
+    meta="${entry%%$'\t'*}"
+    file="${entry#*$'\t'}"
+    rest="${meta#* }"
+    blob_sha="${rest%% *}"
+    if [[ -n "$blob_sha" ]]; then
+      BLOB_FOR_PATH["$file"]="$blob_sha"
+      SHAS+=("$blob_sha")
+    fi
+  done < <(git ls-files --stage -z -- "${STAGED_ARR[@]}")
+
+  if (( ${#SHAS[@]} > 0 )); then
+    while read -r blob_sha size; do
+      [[ -n "$blob_sha" && -n "$size" ]] || continue
+      SIZE_FOR_BLOB["$blob_sha"]="$size"
+    done < <(printf '%s\n' "${SHAS[@]}" | git cat-file --batch-check='%(objectname) %(objectsize)' 2>/dev/null)
+  fi
+
+  for f in "${STAGED_ARR[@]}"; do
+    sha="${BLOB_FOR_PATH[$f]:-}"
+    size="${SIZE_FOR_BLOB[$sha]:-0}"
+    if (( size > MAX_BLOB_BYTES )); then
+      echo "pre-commit: BLOCKED — '$f' is $((size / 1024)) KB (exceeds $((MAX_BLOB_BYTES / 1024)) KB cap). Store large artifacts outside git." >&2
+      BLOAT=1
+      continue
+    fi
+    low="${f,,}"
+    case "$low" in
+      *.mov|*.mp4|*.avi|*.mkv|*.zip|*.tar.gz|*.tgz|*.7z|*.parquet|*.sqlite|*.sqlite3|*.db|*.gguf|*.safetensors)
+        echo "pre-commit: BLOCKED — '$f' matches binary/dataset denylist. Store heavy media/data outside git." >&2
+        BLOAT=1
+        ;;
+    esac
+  done
+
+  if [[ "$BLOAT" -eq 1 ]]; then
+    echo "pre-commit: unstage large/binary files (git restore --staged <file>) or bypass deliberately with ARCHETYPE_SKIP_GUARDS=1." >&2
+    exit 1
+  fi
 fi
 
 exit 0

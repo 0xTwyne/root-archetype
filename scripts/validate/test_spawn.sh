@@ -207,6 +207,24 @@ bash scripts/utils/push-logs.sh >/dev/null 2>&1 || true
 [[ -z "$(git -C "$KNOW" status --porcelain)" ]] \
   && ok "push-logs.sh leaves knowledge repo clean" || bad "knowledge repo left dirty"
 
+# Knowledge repo ships its own bloat/secret pre-commit hook
+[[ -x "$KNOW/.githooks/pre-commit" ]] \
+  && ok "spawned knowledge repo ships .githooks/pre-commit" \
+  || bad "spawned knowledge repo missing .githooks/pre-commit"
+(
+  cd "$KNOW"
+  echo "fake media" > notes/alice/clip.mov
+  git add notes/alice/clip.mov
+  bash .githooks/pre-commit >/dev/null 2>&1
+)
+if [[ $? -ne 0 ]]; then
+  ok "knowledge repo pre-commit blocks .mov binary bloat"
+else
+  bad "knowledge repo pre-commit allowed .mov binary bloat"
+fi
+rm -f "$KNOW/notes/alice/clip.mov"
+git -C "$KNOW" reset -q HEAD -- notes/alice/clip.mov 2>/dev/null || true
+
 # --- Other spawn shapes: --solo, --guided, --repos, in-place ---
 echo ""
 echo "  -- other spawn shapes --"

@@ -169,6 +169,86 @@ bash scripts/build-indexes.sh
 \`\`\`
 READMEEOF
 
+# Lightweight pre-commit guard for the knowledge repo (blocks oversized media/
+# dataset blobs and staged secrets even when committing directly in the repo).
+mkdir -p "$LOG_REPO_PATH/.githooks"
+cat > "$LOG_REPO_PATH/.githooks/pre-commit" << 'KHOOKEOF'
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ "${ARCHETYPE_SKIP_GUARDS:-0}" == "1" ]]; then
+  exit 0
+fi
+
+MAX_BLOB_BYTES="${PRECOMMIT_MAX_BLOB_BYTES:-5242880}"
+MAX_STAGED_FILES="${PRECOMMIT_MAX_STAGED_FILES:-500}"
+
+mapfile -d '' STAGED_ARR < <(git diff --cached --name-only --diff-filter=ACMR -z)
+(( ${#STAGED_ARR[@]} == 0 )) && exit 0
+
+if (( ${#STAGED_ARR[@]} > MAX_STAGED_FILES )); then
+  echo "knowledge pre-commit: BLOCKED — ${#STAGED_ARR[@]} staged files exceeds cap (${MAX_STAGED_FILES})." >&2
+  exit 1
+fi
+
+declare -A BLOB_FOR_PATH=()
+declare -A SIZE_FOR_BLOB=()
+SHAS=()
+while IFS= read -r -d '' entry; do
+  meta="${entry%%$'\t'*}"
+  file="${entry#*$'\t'}"
+  rest="${meta#* }"
+  blob_sha="${rest%% *}"
+  if [[ -n "$blob_sha" ]]; then
+    BLOB_FOR_PATH["$file"]="$blob_sha"
+    SHAS+=("$blob_sha")
+  fi
+done < <(git ls-files --stage -z -- "${STAGED_ARR[@]}")
+
+if (( ${#SHAS[@]} > 0 )); then
+  while read -r blob_sha size; do
+    [[ -n "$blob_sha" && -n "$size" ]] || continue
+    SIZE_FOR_BLOB["$blob_sha"]="$size"
+  done < <(printf '%s\n' "${SHAS[@]}" | git cat-file --batch-check='%(objectname) %(objectsize)' 2>/dev/null)
+fi
+
+BLOAT=0
+for f in "${STAGED_ARR[@]}"; do
+  sha="${BLOB_FOR_PATH[$f]:-}"
+  size="${SIZE_FOR_BLOB[$sha]:-0}"
+  if (( size > MAX_BLOB_BYTES )); then
+    echo "knowledge pre-commit: BLOCKED — '$f' is $((size / 1024)) KB (exceeds $((MAX_BLOB_BYTES / 1024)) KB cap)." >&2
+    BLOAT=1
+    continue
+  fi
+  low="${f,,}"
+  case "$low" in
+    *.mov|*.mp4|*.avi|*.mkv|*.zip|*.tar.gz|*.tgz|*.7z|*.parquet|*.sqlite|*.sqlite3|*.db|*.gguf|*.safetensors)
+      echo "knowledge pre-commit: BLOCKED — '$f' matches binary/media denylist. Keep large media/data outside git." >&2
+      BLOAT=1
+      ;;
+  esac
+done
+if [[ "$BLOAT" -eq 1 ]]; then
+  echo "knowledge pre-commit: unstage large/binary files or override with ARCHETYPE_SKIP_GUARDS=1." >&2
+  exit 1
+fi
+
+# Secret scan via parent root scanner if nested under repos/<knowledge>/
+ROOT_SCANNER="$(cd -- "$(git rev-parse --show-toplevel)/../.." 2>/dev/null && pwd)/scripts/utils/scan-staged-secrets.sh"
+if [[ -f "$ROOT_SCANNER" ]]; then
+  if ! bash "$ROOT_SCANNER"; then
+    echo "knowledge pre-commit: staged-diff secret scan failed — commit refused." >&2
+    exit 1
+  fi
+fi
+
+exit 0
+KHOOKEOF
+chmod +x "$LOG_REPO_PATH/.githooks/pre-commit"
+git -C "$LOG_REPO_PATH" config core.hooksPath .githooks 2>/dev/null || true
+git -C "$LOG_REPO_PATH" config core.fileMode false 2>/dev/null || true
+
 # Build day-one empty indexes before initial commit
 if ! ( cd "$LOG_REPO_PATH" && bash scripts/build-indexes.sh >/dev/null 2>&1 ); then
   echo "WARNING: build-indexes.sh failed on fresh knowledge repo" >&2
