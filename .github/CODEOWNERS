@@ -1,0 +1,15 @@
+# Governance & security trust boundary
+# Enable "Require review from Code Owners" in GitHub branch protection on main
+# so changes to hooks, validators, CI workflows, or root agent policy require
+# explicit maintainer review (server-side enforced, zero lockfile merge conflicts).
+
+/AGENTS.md                    {{CODEOWNER}}
+/CLAUDE.md                    {{CODEOWNER}}
+/MAINTAINERS.json             {{CODEOWNER}}
+/.claude/                     {{CODEOWNER}}
+/.github/                     {{CODEOWNER}}
+/scripts/hooks/               {{CODEOWNER}}
+/scripts/githooks/            {{CODEOWNER}}
+/scripts/validate/            {{CODEOWNER}}
+/secrets/.secretpaths         {{CODEOWNER}}
+/docs/rotation-register.json  {{CODEOWNER}}

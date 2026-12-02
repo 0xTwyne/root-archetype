@@ -20,10 +20,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SKILLS_DIR = REPO_ROOT / ".claude" / "skills"
 
-# There is no longer a canonical/wrapper split. `.claude/skills/<name>/SKILL.md`
-# IS the skill and is tracked in git. The previous two-tier arrangement — content
-# in an agents/skills tree, generated wrappers in a gitignored .claude/skills/ —
-# meant a committed skill reached nobody, so it was removed.
+# Skills live directly at `.claude/skills/<name>/SKILL.md` and are tracked in git.
 KEBAB_RE = re.compile(r"^[a-z][a-z0-9]*(-[a-z0-9]+)*$")
 TOOL_PATTERN_RE = re.compile(r"^[A-Za-z]+\(.*\)$")
 TRIGGER_PHRASES = ["Use when", "Trigger when", "TRIGGER when", "Do NOT use"]

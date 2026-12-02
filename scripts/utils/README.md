@@ -1,11 +1,17 @@
 # Utility Scripts
 
-Shared utilities used by hooks, skills, and session lifecycle.
+Shared operational helpers used across hooks, skills, and manual workflows.
 
-| Script | Called by | Purpose |
-|--------|-----------|---------|
-| `agent_log.sh` | Hooks, skills | Append-only audit trail logging (`agent_session_start`, `agent_session_end`, `agent_warn`) |
-| `agent_log_analyze.sh` | Manual | Analyze audit log entries |
-| `check_secret_refs.sh` | Manual, CI deploy steps | Check a secret-reference env file: no literal credentials, well-formed `op://` refs; `--resolved` fails on refs left after inject |
-| `generate-handoff-index.sh` | `push-logs.sh`, `/project-wiki compile` | Scan `notes/*/handoffs/**/*.md` and regenerate `notes/handoffs/INDEX.md` |
-| `push-logs.sh` | `session-end.sh` | Sync logs/notes to main via detached worktree, regenerate handoff index |
+| Script | Purpose |
+|---|---|
+| `commit-paths.sh` | Multi-session-safe explicit-path commit via private `GIT_INDEX_FILE` |
+| `checkpoint.sh` | Fast deterministic mid-session progress entry + index rebuild + knowledge push |
+| `push-logs.sh` | Rebuild knowledge indexes, commit `logs/ notes/ wiki/`, pull-rebase, and push |
+| `scan-staged-secrets.sh` | Scan staged added diff lines against `scripts/hooks/lib/secret-patterns.txt` |
+| `check_secret_refs.sh` | Verify keystore reference files contain no literal secrets or malformed `op://` refs |
+| `init-log-repo.sh` | Initialize a new `<project>-knowledge` repository |
+| `generate-readme.sh` | Regenerate concrete `README.md` dynamically from project state |
+| `agent_log.sh` | Coarse append-only task/session JSONL logger (targets knowledge repo) |
+| `agent_log_analyze.sh` | Summarize and inspect `agent_audit.log` in the knowledge repo |
+| `detect-maintainers.sh` | Team mode: infer candidate maintainers from child repo metadata |
+| `register-identity.sh` | Team mode: register user aliases in `<knowledge-repo>/identities.json` |

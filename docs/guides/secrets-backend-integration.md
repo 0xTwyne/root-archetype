@@ -71,8 +71,6 @@ sops exec-env secrets.enc.env '<command>'
 
 [Infisical](https://github.com/Infisical/infisical) is an open-source secrets management platform with a CLI, SDKs, and Kubernetes operator. It uses AES-256-GCM encryption with a hierarchical key model and supports external KMS delegation (AWS KMS, CloudHSM, GCP KMS).
 
-See `knowledge/research/deep-dives/infisical-secrets-management-platform.md` for a detailed technical breakdown.
-
 ### Setup (Self-Hosted)
 
 1. **Deploy Infisical** alongside your root-archetype host:
@@ -112,44 +110,11 @@ export INFISICAL_TOKEN=$(infisical login --method=universal-auth \
 
 ### Wiring Into Root-Archetype
 
-The integration point is `secrets/` — replace static files with Infisical CLI calls.
-
-**Option A: Wrapper script** — Tier-2/3 only
-
-> **Warning:** This loads every value into the session environment, and every
-> child process inherits it — an agent session included. Do not use it for
-> Tier-1 credentials. Use Option B for those.
-
-Create `scripts/utils/load_secrets.sh`:
+Wrap individual consuming commands at exec time so secret values exist only in the child process (`secrets-policy.md` §3):
 
 ```bash
-#!/bin/bash
-set -euo pipefail
-
-# Loads secrets from Infisical into environment for the current session.
-# Falls back to secrets/.env if Infisical is unavailable.
-
-if command -v infisical &>/dev/null && infisical export --silent >/dev/null 2>&1; then
-    eval "$(infisical export --format=dotenv-export)"
-    echo "[secrets] Loaded from Infisical"
-else
-    if [[ -f secrets/.env ]]; then
-        set -a
-        source secrets/.env
-        set +a
-        echo "[secrets] Loaded from secrets/.env (Infisical unavailable)"
-    else
-        echo "[secrets] WARNING: No secrets source available" >&2
-    fi
-fi
-```
-
-**Option B: Run commands with injected env** (recommended; no script changes needed)
-
-```bash
-# Any command gets secrets injected automatically
-infisical run -- bash scripts/session/session_init.sh
-infisical run -- your-audit-command
+# Inject secrets strictly into the target command (never into an agent shell)
+infisical run -- <your-command>
 ```
 
 ### What Stays the Same
@@ -158,26 +123,9 @@ Regardless of backend, these remain unchanged:
 
 - **`.secretpaths`** — still blocks agent reads (agents never touch Infisical directly)
 - **`check_secrets_read.sh`** — still enforces path protection
-- **`safe-commit`** — still scans for leaked patterns in staged diffs
+- **`safe-commit` & `scripts/githooks/pre-commit`** — still scans for leaked patterns in staged diffs
 - **`secrets/` directory** — still exists for encrypted bundles and Tier-2/3 values
 - **`docs/rotation-register.json`** — still the inventory; `store` points at the Infisical path
-
-### Init-Wizard Integration (Future)
-
-When the init-wizard runs, a secrets backend step could offer:
-
-```
-Step N: Configure secrets backend
-  [1] .env files in secrets/ (default — no dependencies)
-  [2] Infisical (requires running instance or cloud account)
-  [3] Custom (bring your own — write scripts/utils/load_secrets.sh)
-```
-
-This is not yet implemented. To add it, extend `agents/skills/init-wizard/SKILL.md` with a step that:
-1. Asks the user for their choice
-2. For Infisical: validates `infisical` CLI is installed, runs `infisical init`
-3. Writes `scripts/utils/load_secrets.sh` with the appropriate backend
-4. Updates `scripts/session/session_init.sh` to source it
 
 ## Other Options
 

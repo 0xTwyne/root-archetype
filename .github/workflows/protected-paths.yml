@@ -1,11 +1,8 @@
 name: protected-paths
 
-# Server-side backstop for the client-side guards. Claude Code sessions are
-# guarded by PreToolUse hooks and all git clients by the pre-commit hook in
-# scripts/githooks/ — but a client with hooks bypassed or never installed
-# (fresh clone before bootstrap, Codex, plain git) can still push. This check
-# fails the push's CI if any commit adds a file matching the protected-path
-# patterns, so a leak is loud even when every client-side layer was skipped.
+# Server-side backstop for client-side guards. Fails any push/PR that adds
+# files matching secrets/.secretpaths (exempting secrets/.secretpaths and
+# secrets/.gitkeep themselves), even if local git hooks were bypassed.
 
 on:
   push:
@@ -28,7 +25,6 @@ jobs:
             exit 0
           fi
 
-          # Changed files in this event
           if [[ "${{ github.event_name }}" == "pull_request" ]]; then
             RANGE="origin/${{ github.base_ref }}...HEAD"
             git fetch --quiet origin "${{ github.base_ref }}"
@@ -47,6 +43,7 @@ jobs:
             [[ -z "$pattern" || "$pattern" == "~"* || "$pattern" == /* ]] && continue
             while IFS= read -r f; do
               [[ -z "$f" ]] && continue
+              [[ "$f" == "secrets/.secretpaths" || "$f" == "secrets/.gitkeep" ]] && continue
               base="$(basename "$f")"
               case "$f" in $pattern) echo "::error file=$f::matches protected pattern '$pattern'"; BLOCKED=1;; esac
               if [[ "$pattern" != */* ]]; then

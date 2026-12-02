@@ -1,121 +1,53 @@
 ---
 name: init-wizard
-description: Guided project initialization wizard. Use when .needs-init exists in project root (detected by session-start hook). Do NOT use on already-initialized projects. Walks through 9 interactive setup steps.
+description: Guided post-initialization setup wizard for a newly spawned project. Use when .needs-init exists in project root (flagged by session-start.sh). Do NOT use on already-configured projects.
 ---
 
 # Init Wizard
 
-Guided project initialization wizard for new archetype instances.
+Interactive setup walkthrough for projects initialized with `./init-project.sh <name> --guided`.
 
-## Trigger
-
-`.needs-init` file exists in project root (detected by session-start hook).
+Read `.archetype-manifest.json` first to inspect `collaboration_mode` (`solo` or `team`), `log_repo_name`, and `template_values`.
 
 ## Steps
 
-### Step 1: Set project description
+### 1. Project Description
+- Ask the operator for a concise description of this workspace.
+- Update `.archetype-manifest.json` → `template_values.description`.
 
-- Ask user for a short description of this governance workspace
-- Write to `.archetype-manifest.json` → `template_values.description`
-- Regenerate README if `scripts/utils/generate-readme.sh` is available
+### 2. Register Child Repos
+- Ask for child repo paths and short purposes (the knowledge repo `repos/<log_repo_name>/` is already initialized).
+- Register each with `bash scripts/repos/register-repo.sh <name> <path> --purpose "<purpose>"` (in `team` mode, pass `--maintainer <email>` if known).
 
-### Step 1.5: Knowledge repo setup
+### 3. Team Configuration (`collaboration_mode == "team"` only)
+- Skip this step entirely in `solo` mode.
+- Confirm `global_maintainers` and `repo_maintainers` in `MAINTAINERS.json` (optionally run `bash scripts/utils/detect-maintainers.sh <name> <path>`).
+- Remind collaborators to run `bash scripts/utils/register-identity.sh` once so their aliases resolve to one directory.
 
-- Show: "Knowledge repo will be created at `repos/<project-name>-knowledge/` (default). Enter a custom path or press Enter to accept."
-- Accept custom path or confirm default — always display the default explicitly
-- Run `scripts/utils/init-log-repo.sh <path> <project-name>`
-- Register via `scripts/repos/register-repo.sh <basename-of-path> <path> --purpose "Session logs, notes, handoffs, compiled wiki" --no-scaffold`
-- Add `repos/<basename-of-path>/` to root `.gitignore`
-- Update `.archetype-manifest.json` with `log_repo_name`
+### 4. Secrets & Rotation Register
+- Ask which keystore backend the project uses (1Password, sops+age, pass, Vault, cloud secrets manager, or none yet) and review `secrets/.secretpaths`.
+- Point to `docs/guides/secrets-policy.md`. Add metadata/reference entries (never values) for any existing Tier-1/2 credentials to `docs/rotation-register.json` and run `python3 scripts/validate/validate_rotation_register.py`.
 
-### Step 2: Register child repos
+### 5. Knowledge Taxonomy
+- Review `repos/<log_repo_name>/wiki/taxonomy.yaml` and replace starter categories with the project's actual domain topics.
 
-- Ask user for child repo paths and purposes
-- Run `scripts/repos/register-repo.sh` for each
-- Update `AGENT.md` repository map table
+### 6. Review Hooks & Branch Protection
+- Confirm the 7 default hooks in tracked `.claude/settings.json` (`session-start.sh`, `check_secrets_read.sh`, `check_filesystem_path.sh`, `pre-edit-guard.sh`, `check_destructive_git.sh`, `check_test_safety.sh`, `check_clone_destination.sh`).
+- Confirm `.github/CODEOWNERS` names the right GitHub handle(s) and remind the maintainer to enable "Require review from Code Owners" in GitHub branch protection on `main`.
 
-### Step 3: Detect maintainers
-
-- For each registered child repo, run `scripts/utils/detect-maintainers.sh`
-- Present discovered maintainers (from MAINTAINERS.json, CODEOWNERS, package.json, Cargo.toml, pyproject.toml, git log)
-- Ask user to confirm or adjust
-- Write to root `MAINTAINERS.json` → `repo_maintainers`
-
-### Step 4: Child repo agent scaffolding
-
-- For each registered child repo WITHOUT an AGENT.md:
-  - Scan: file structure, languages, key patterns
-  - Generate draft AGENT.md for the child repo
-  - Present to user for review/edit
-  - On approval: write to child repo
-- For repos WITH existing agent files: note and skip
-
-### Step 5: Set maintainer(s)
-
-- Confirm global maintainer email(s) (pre-filled from auto-detection)
-- Finalize `MAINTAINERS.json` with global + per-repo entries
-- Optionally set protected paths in `secrets/.secretpaths`
-- Secrets backend: ask which keystore the team uses (1Password, sops+age,
-  pass, Vault, a cloud manager, or "not yet"). Do not recommend plaintext
-  files for Tier-1 credentials. Point to `docs/guides/secrets-policy.md`
-- Rotation register: ask for the project's existing Tier-1/2 credentials and
-  live temporary grants, then add entries (metadata and references only, never
-  values) to `docs/rotation-register.json`. Run
-  `python3 scripts/validate/validate_rotation_register.py`
-
-### Step 6: Choose hooks
-
-Present menu of available hooks:
-
-| Hook | Default | Description |
-|------|---------|-------------|
-| session-start.sh | ON | Session lifecycle + .needs-init detection |
-| session-end.sh | ON | Session lifecycle + progress report |
-| check_secrets_read.sh | ON | Blocks reads of protected paths |
-| check_filesystem_path.sh | ON | Prevents writes outside project |
-| post-tool-use-audit.sh | ON | Audit trail logging |
-| check_test_safety.sh | OFF | Bounded test parallelism |
-| agents_schema_guard.sh | OFF | 6-section schema enforcement |
-| pre-edit-guard.sh | OFF | Edit policy enforcement |
-| correction-detection.sh | OFF | User correction learning |
-
-Wire selected hooks into `.claude/settings.json` (generated file — changes persist locally, not tracked in git).
-
-Use the `${CLAUDE_PROJECT_DIR:-.}/` prefix for all hook command paths:
-```json
-"command": "bash \"${CLAUDE_PROJECT_DIR:-.}/scripts/hooks/<hook-name>.sh\""
-```
-This ensures hooks resolve correctly regardless of working directory. See `scripts/hooks/README.md` for the full wiring pattern.
-
-### Step 7: Knowledge setup
-
-- Ask for existing docs/material (local dirs, URLs, wikis)
-- Seed `knowledge/taxonomy.yaml` with project-specific categories
-- Optionally run `/research-intake` on provided URLs
-
-### Step 8: Review agent roles
-
-- Present starter roles (lead-developer, research-engineer, safety-reviewer)
-- Ask: add, remove, or customize any roles?
-- Ask about project-specific roles needed
-- Create/modify role files in `agents/roles/`
-
-### Step 9: Finalize
-
-- Regenerate README via `scripts/utils/generate-readme.sh`
-- Run validators: `validate_agents_structure.py`, `validate_document_drift.py`, `validate_skills.py`
-- Remove `.needs-init` marker
-- Print summary of what was configured
-
-## Completion
-
-- Each step updates `.needs-init` to remove completed steps from `steps_remaining`
-- Wizard can be re-entered (if steps remain) or re-triggered manually
-- User can skip any step — it gets removed from remaining
+### 7. Finalize
+- Run `bash scripts/utils/generate-readme.sh` to refresh `README.md`.
+- Run validators:
+  ```bash
+  bash scripts/session/health_check.sh
+  python3 scripts/validate/validate_repo.py
+  python3 scripts/validate/validate_skills.py
+  python3 scripts/validate/validate_rotation_register.py
+  ```
+- Remove `.needs-init` and summarize what was configured.
 
 ## Gotchas
 
-- The wizard is engine-neutral methodology; session-start detection is engine-specific
-- `.needs-init` JSON format is the interface contract — each engine implements detection
-- Steps are sequential but skippable; if interrupted, remaining steps persist for next session
-- `detect-maintainers.sh` requires `jq` for full heuristic coverage; degrades gracefully without it
+- `.claude/settings.json` and `.claude/skills/` are tracked in git — commit any customizations so collaborators receive them on `git pull`.
+- Always edit taxonomy at `repos/<log_repo_name>/wiki/taxonomy.yaml`, never under root `knowledge/`.
+- Update `.needs-init`'s `steps_remaining` after each completed or skipped step so interrupted setup resumes cleanly.

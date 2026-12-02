@@ -3,37 +3,34 @@
 ## Code Invariants
 
 - Use typed boundaries for external data
-- Use enums/constants, not ad hoc strings
-- Feature-flag optional or expensive components
+- Use enums or constants instead of ad hoc strings
 - Log exceptions with context (never silent `except: pass`)
-- Thread-safe state updates for shared mutable state
+- Guard shared mutable state (file locks, atomic writes, thread safety)
+- Reserve feature flags for risky rollouts or genuinely optional subsystems — delete unused flags promptly
 
 ## Numeric Parameter Policy
 
-Every numeric value is classified as:
+Classify numeric values by ownership:
 - **tunable**: runtime behavior control — typed config/dataclass + env override
 - **invariant**: stable semantic limit — subsystem-local constant
 
-Do NOT consolidate all numbers in one file; preserve subsystem ownership.
+Do not consolidate unrelated constants into one global file; preserve subsystem ownership.
 
 ## Instruction Budget Policy
 
-Every instruction in agent files is classified as:
-- **essential-toolchain**: build commands, test runners, required toolchain (e.g., `uv`, specific pytest flags) that the agent cannot discover from the repo
-- **nice-to-have**: style guides, architecture overviews, coding preferences
+Every instruction in root agent files (`AGENTS.md`) should be high-signal operational policy or non-obvious toolchain facts — not architecture overviews or style prose that agents can discover directly from the code.
 
-Target: agent files ≤400 words of essential-toolchain instructions. Overviews and style guides are excluded — agents explore better than they parse descriptions. Every instruction consumes model attention budget; verbose files increase inference cost by 20%+ without improving success rates.
+- Keep `AGENTS.md` under **24,000 bytes** (hard cross-harness truncation boundary; enforced by `scripts/validate/validate_repo.py`).
+- When adding a new rule, prune obsolete ones so instructions do not ratchet upward.
 
 ## Change Style
 
 - One concern per change
 - Reuse existing modules before adding helpers
 - Follow existing project layout
-- PRs adding numerics must include one-line classification
 
 ## Verification Minimum
 
-1. Syntax check for modified Python files
+1. Syntax/lint check for modified files
 2. Run targeted tests for touched behavior
-3. Confirm feature-flag behavior
-4. Update docs when behavior changes
+3. Update docs when user-facing behavior changes

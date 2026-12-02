@@ -4,7 +4,7 @@
 # The Windows (winget / MSYS-native) jq build writes stdout in text mode, so
 # every LF it emits becomes CRLF. Command substitution strips the trailing LF
 # but not the CR, so `$(jq -r .log_repo_name manifest.json)` yields
-# "sangha-knowledge\r" — a name that matches no directory, names no repo, and
+# "myproj-knowledge\r" — a name that matches no directory, names no repo, and
 # corrupts any URL built from it. Nothing errors; the value is simply wrong.
 #
 # Connor-03 found and fixed six call sites this way (PR #29). There were sixty.

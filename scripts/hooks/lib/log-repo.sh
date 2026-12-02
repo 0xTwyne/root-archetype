@@ -76,10 +76,9 @@ hook_is_split_mode() {
 hook_ensure_log_dirs() {
   local user="${1:-${SESSION_USER:-unknown}}"
   hook_resolve_log_repo || return 1
-  mkdir -p "$LOG_REPO_DIR/logs/audit/$user" \
-           "$LOG_REPO_DIR/logs/progress/$user" \
-           "$LOG_REPO_DIR/logs/skills" \
+  mkdir -p "$LOG_REPO_DIR/logs/progress/$user" \
            "$LOG_REPO_DIR/notes/$user/plans" \
+           "$LOG_REPO_DIR/notes/$user/research" \
            "$LOG_REPO_DIR/notes/$user/handoffs/active" \
            "$LOG_REPO_DIR/notes/$user/handoffs/completed" \
            "$LOG_REPO_DIR/wiki" 2>/dev/null || true
