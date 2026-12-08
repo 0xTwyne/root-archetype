@@ -7,7 +7,7 @@ set -euo pipefail
 # Exit 0 = clean, Exit 1 = secrets found or git/config error (fails closed).
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel 2>/dev/null || (cd -- "$SCRIPT_DIR/../.." && pwd))"
+REPO_ROOT="$(env -u GIT_DIR -u GIT_WORK_TREE git -C "$SCRIPT_DIR" rev-parse --show-toplevel 2>/dev/null || (cd -- "$SCRIPT_DIR/../.." && pwd))"
 PATTERNS_FILE="$REPO_ROOT/scripts/hooks/lib/secret-patterns.txt"
 
 if [[ ! -f "$PATTERNS_FILE" ]]; then

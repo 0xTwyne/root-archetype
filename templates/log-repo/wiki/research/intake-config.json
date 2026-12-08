@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "mode": "full",
+  "stage1": {
+    "auto_literature_expansion": true,
+    "max_expansion_candidates": 8,
+    "run_contradiction_pass": true,
+    "external_content_quarantine": true
+  },
+  "stage2": {
+    "selection_policy": "accept-all-recommended",
+    "top_k": 5,
+    "max_waves": 2,
+    "auto_expand_surfaced_sources": true,
+    "max_surfaced_per_wave": 6,
+    "require_raw_anchors": true,
+    "second_reader_audit": true,
+    "framing_questions": [
+      "What project decision could change?",
+      "What transfers to our architecture and constraints (and what does not)?",
+      "What single result or piece of evidence would overturn the headline?"
+    ]
+  },
+  "stage3": {
+    "require_operator_approval": true,
+    "require_codebase_grounding": true,
+    "require_stop_rules": true,
+    "include_explicit_declines": true
+  },
+  "stage4": {
+    "auto_create_handoffs": true,
+    "handoff_target": "notes/<user>/handoffs/active/",
+    "write_wiki_digest": true,
+    "rebuild_indexes_on_close": true
+  },
+  "index": {
+    "id_prefix": "intake",
+    "index_scope": "wiki",
+    "session_state_file": ".research-session.json"
+  },
+  "project_context": {
+    "primary_targets": [],
+    "baseline_docs": [],
+    "exclusion_rules": []
+  }
+}

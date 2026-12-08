@@ -77,6 +77,7 @@ copy_required "$TEMPLATE_DIR/wiki/schema.md"                     "$LOG_REPO_PATH
 copy_required "$TEMPLATE_DIR/wiki/README.md"                     "$LOG_REPO_PATH/wiki/README.md"                    || COPY_FAILED=1
 copy_required "$TEMPLATE_DIR/wiki/taxonomy.yaml"                 "$LOG_REPO_PATH/wiki/taxonomy.yaml"                || COPY_FAILED=1
 copy_required "$TEMPLATE_DIR/wiki/research/intake_index.yaml"    "$LOG_REPO_PATH/wiki/research/intake_index.yaml"   || COPY_FAILED=1
+copy_required "$TEMPLATE_DIR/wiki/research/intake-config.json"   "$LOG_REPO_PATH/wiki/research/intake-config.json"  || COPY_FAILED=1
 [[ "$COPY_FAILED" -eq 0 ]] || { echo "ERROR: knowledge repo incomplete — aborting." >&2; exit 1; }
 
 chmod +x "$LOG_REPO_PATH/scripts/build-indexes.sh" "$LOG_REPO_PATH/scripts/knowledge.py"

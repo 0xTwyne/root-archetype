@@ -147,6 +147,108 @@ for c in overdue value; do
   [[ $? -eq 1 ]] && ok "rotation validator rejects: $c" || bad "rotation validator did not reject: $c"
 done
 
+# --- Research-intake defaults, config overrides & validator checks ---
+ICFG="$KNOW/wiki/research/intake-config.json"
+IVAL="scripts/validate/validate_intake.py"
+[[ -f "$ICFG" ]] && ok "spawned knowledge repo ships wiki/research/intake-config.json" \
+  || bad "missing wiki/research/intake-config.json"
+jq -e '.mode=="full" and .stage2.selection_policy=="accept-all-recommended" and .stage2.max_waves==2 and .stage2.require_raw_anchors==true and .stage2.second_reader_audit==true' "$ICFG" >/dev/null 2>&1 \
+  && ok "intake-config.json defaults: full mode, accept-all-recommended, max_waves=2" \
+  || bad "intake-config.json unexpected defaults" "$(cat "$ICFG" 2>/dev/null || true)"
+
+IFX="$SANDBOX/ifx"; mkdir -p "$IFX"
+python3 - "$IFX" "$ICFG" "$KNOW/wiki/taxonomy.yaml" <<'PY'
+import copy, hashlib, json, sys
+from pathlib import Path
+d = Path(sys.argv[1])
+cfg = json.loads(Path(sys.argv[2]).read_text())
+
+# Bad config (max_waves=9)
+bad_cfg = copy.deepcopy(cfg); bad_cfg["stage2"]["max_waves"] = 9
+(d / "bad_cfg.json").write_text(json.dumps(bad_cfg))
+
+# Valid & invalid intake_index.yaml
+(d / "good_idx.yaml").write_text(
+    'entries:\n'
+    '  - id: intake-0001\n'
+    '    title: "Fast Cache Paper"\n'
+    '    source: "https://example.org/fast-cache"\n'
+    '    date: "2026-12-08"\n'
+    '    categories: [architecture, research]\n'
+    '    discovered_via: user\n'
+    '    veracity: dive-verified\n'
+    '    status: spike-planned\n'
+    '    disposition: filed\n'
+)
+(d / "bad_cat.yaml").write_text(
+    'entries:\n'
+    '  - id: intake-0001\n'
+    '    title: "Bad Cat"\n'
+    '    source: "https://example.org/bad-cat"\n'
+    '    categories: [nonexistent-cat]\n'
+)
+(d / "dup_id.yaml").write_text(
+    'entries:\n'
+    '  - id: intake-0001\n'
+    '    title: "One"\n'
+    '    source: "https://example.org/one"\n'
+    '    categories: [research]\n'
+    '  - id: intake-0001\n'
+    '    title: "Two"\n'
+    '    source: "https://example.org/two"\n'
+    '    categories: [research]\n'
+)
+
+# Raw text + valid & hallucinated anchors
+raw_txt = "Section 4.2: Method X reduces p95 latency by 22% on benchmark Y.\n"
+raw_f = d / "raw_0001.txt"
+raw_f.write_text(raw_txt)
+raw_sha = hashlib.sha256(raw_f.read_bytes()).hexdigest()
+(d / "good_anchors.json").write_text(json.dumps({
+    "schema_version": 1, "run_slug": "test",
+    "anchors": [{"entry_id": "intake-0001", "claim": "22% p95 reduction", "verdict": "CONFIRMED",
+                 "raw_file": str(raw_f), "raw_sha256": raw_sha, "quote": "reduces p95 latency by 22%"}]
+}))
+(d / "bad_anchors.json").write_text(json.dumps({
+    "schema_version": 1, "run_slug": "test",
+    "anchors": [{"entry_id": "intake-0001", "claim": "99% reduction", "verdict": "CONFIRMED",
+                 "raw_file": str(raw_f), "raw_sha256": raw_sha, "quote": "hallucinated quote 99%"}]
+}))
+
+# Stage-3 plan + valid & mismatched Stage-4 session
+plan_md = (
+    "# Stage 3 Plan\n\n## Stage-3 filing payload\n```json\n"
+    + json.dumps({
+        "format_version": 1, "run_slug": "test",
+        "proposed_tasks": [{"id": "T-1", "target_handoff": "notes/a/h.md",
+                            "task_text": "- [ ] **T-1** spike", "done_when": "receipt filed"}],
+        "entry_updates": [{"id": "intake-0001", "status": "spike-planned", "disposition": "filed"}],
+    })
+    + "\n```\n"
+)
+plan_f = d / "stage3-plan.md"
+plan_f.write_text(plan_md)
+plan_sha = hashlib.sha256(plan_f.read_bytes()).hexdigest()
+(d / "good_sess.json").write_text(json.dumps({"stage": "stage4-complete", "stage4": {"plan_sha256": plan_sha}}))
+(d / "bad_sess.json").write_text(json.dumps({"stage": "stage4-complete", "stage4": {"plan_sha256": "0" * 64}}))
+PY
+
+python3 "$IVAL" --config "$ICFG" --index "$IFX/good_idx.yaml" --taxonomy "$KNOW/wiki/taxonomy.yaml" \
+  --check-anchors "$IFX/good_anchors.json" --plan-file "$IFX/stage3-plan.md" --session-file "$IFX/good_sess.json" >/dev/null 2>&1 \
+  && ok "validate_intake.py accepts valid config/index/anchors/plan/session" \
+  || bad "validate_intake.py rejected valid intake fixtures"
+for badcase in \
+  "--config $IFX/bad_cfg.json --index $IFX/good_idx.yaml --taxonomy $KNOW/wiki/taxonomy.yaml" \
+  "--config $ICFG --index $IFX/bad_cat.yaml --taxonomy $KNOW/wiki/taxonomy.yaml" \
+  "--config $ICFG --index $IFX/dup_id.yaml --taxonomy $KNOW/wiki/taxonomy.yaml" \
+  "--check-anchors $IFX/bad_anchors.json" \
+  "--plan-file $IFX/stage3-plan.md --session-file $IFX/bad_sess.json"; do
+  # shellcheck disable=SC2086
+  python3 "$IVAL" $badcase >/dev/null 2>&1
+  [[ $? -eq 1 ]] && ok "validate_intake.py rejects invalid fixture ($(echo "$badcase" | awk '{print $2}' | xargs basename))" \
+    || bad "validate_intake.py did not reject: $badcase"
+done
+
 # --- Knowledge CLI + checkpoint + analyzer ---
 if bash scripts/build-indexes.sh >/dev/null 2>&1; then ok "build-indexes.sh on empty project"
 else bad "build-indexes.sh on empty project"; fi
@@ -234,12 +336,15 @@ shape() {
     timeout 180 bash init-project.sh "$name" --copy-to "$SANDBOX/$name" "$@" </dev/null ) >"$SANDBOX/$name.log" 2>&1
 }
 
-if shape soloproj --solo; then
-  ok "spawn --solo exits 0"
+if shape soloproj --solo --intake-mode quick --intake-waves 1; then
+  ok "spawn --solo --intake-mode quick --intake-waves 1 exits 0"
   [[ ! -f "$SANDBOX/soloproj/MAINTAINERS.json" ]] && ok "--solo omits MAINTAINERS.json" || bad "--solo kept MAINTAINERS.json"
   [[ ! -f "$SANDBOX/soloproj/repos/soloproj-knowledge/identities.json" ]] && ok "--solo omits identities.json" || bad "--solo kept identities.json"
   [[ "$(jq -r '.collaboration_mode' "$SANDBOX/soloproj/.archetype-manifest.json")" == "solo" ]] \
     && ok "--solo sets collaboration_mode=solo" || bad "--solo manifest mode wrong"
+  jq -e '.mode=="quick" and .stage2.max_waves==1' "$SANDBOX/soloproj/repos/soloproj-knowledge/wiki/research/intake-config.json" >/dev/null 2>&1 \
+    && ok "--intake-mode quick --intake-waves 1 overrides intake-config.json" \
+    || bad "--intake-mode/--intake-waves override failed"
   ( cd "$SANDBOX/soloproj" && bash scripts/session/health_check.sh >/dev/null 2>&1 ) \
     && ok "--solo passes health_check.sh" || bad "--solo failed health_check.sh"
 else
