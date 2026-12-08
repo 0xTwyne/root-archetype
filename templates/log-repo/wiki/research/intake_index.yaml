@@ -1,4 +1,5 @@
-# Research intake index — one entry per ingested source.
-# Written by the research-intake skill; linted by project-wiki (pass 4:
-# un-actioned intake). Lives in the knowledge repo alongside deep-dives/.
+# Research intake index — one flat entry per ingested source.
+# Written by the research-intake skill; validated by scripts/validate/validate_intake.py;
+# queried by scripts/knowledge.py (stdlib flat YAML parser — keep inline [lists] & scalar values).
+# Lives in the knowledge repo alongside wiki/research/intake-config.json and deep-dives/.
 entries: []

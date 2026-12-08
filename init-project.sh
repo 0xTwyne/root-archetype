@@ -26,6 +26,8 @@ Options:
   --repos <list>           Comma-separated child repos (name:path pairs)
   --description <text>     Short project description
   --knowledge-repo <path>  Custom knowledge repo path (default: repos/<name>-knowledge)
+  --intake-mode <full|quick> Research-intake default mode (default: full 4-stage pipeline)
+  --intake-waves <0..4>    Max Stage-2 deep-dive waves (default: 2, accept-all-recommended)
   --force                  Allow in-place init with uncommitted changes
 
 Examples:
@@ -40,7 +42,7 @@ USAGE
 [[ $# -lt 1 ]] && usage
 
 PROJECT_NAME="$1"; shift
-COPY_TO="" REPOS="" GUIDED=false DESCRIPTION="" FORCE=false LOG_REPO_OVERRIDE="" COLLAB_MODE=""
+COPY_TO="" REPOS="" GUIDED=false DESCRIPTION="" FORCE=false LOG_REPO_OVERRIDE="" COLLAB_MODE="" INTAKE_MODE="" INTAKE_WAVES=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -52,6 +54,8 @@ while [[ $# -gt 0 ]]; do
     --repos) REPOS="${2:-}"; shift 2 ;;
     --description) DESCRIPTION="${2:-}"; shift 2 ;;
     --knowledge-repo|--log-repo) LOG_REPO_OVERRIDE="${2:-}"; shift 2 ;;
+    --intake-mode) INTAKE_MODE="${2:-}"; shift 2 ;;
+    --intake-waves) INTAKE_WAVES="${2:-}"; shift 2 ;;
     --engine)
       echo "NOTE: --engine is deprecated; AGENTS.md + CLAUDE.md symlink supports all harnesses simultaneously." >&2
       shift 2
@@ -188,6 +192,20 @@ bash scripts/utils/init-log-repo.sh "$LOG_REPO_PATH" "$PROJECT_NAME" "${INIT_LOG
 
 # Register knowledge repo as a child repo (--no-scaffold since it has its own AGENTS.md)
 if [[ -d "$LOG_REPO_PATH" ]]; then
+  # Apply optional research-intake CLI overrides to seeded intake-config.json
+  INTAKE_CFG="$LOG_REPO_PATH/wiki/research/intake-config.json"
+  if [[ -f "$INTAKE_CFG" && ( -n "$INTAKE_MODE" || -n "$INTAKE_WAVES" ) ]]; then
+    if [[ -n "$INTAKE_MODE" && "$INTAKE_MODE" != "full" && "$INTAKE_MODE" != "quick" ]]; then
+      echo "ERROR: Invalid --intake-mode '${INTAKE_MODE}'. Expected: full or quick" >&2; exit 1
+    fi
+    if [[ -n "$INTAKE_WAVES" && ! "$INTAKE_WAVES" =~ ^[0-4]$ ]]; then
+      echo "ERROR: Invalid --intake-waves '${INTAKE_WAVES}'. Expected integer 0..4" >&2; exit 1
+    fi
+    jq --arg m "$INTAKE_MODE" --arg w "$INTAKE_WAVES" \
+      '(if $m != "" then .mode = $m else . end) | (if $w != "" then .stage2.max_waves = ($w | tonumber) else . end)' \
+      "$INTAKE_CFG" > "${INTAKE_CFG}.tmp" && mv "${INTAKE_CFG}.tmp" "$INTAKE_CFG"
+  fi
+
   bash scripts/repos/register-repo.sh "$LOG_REPO_NAME" "$LOG_REPO_PATH" \
     --purpose "Progress logs, handoffs, research notes, compiled wiki" \
     --no-scaffold >/dev/null 2>&1 || true
@@ -322,7 +340,7 @@ if [[ ! -d "$LOG_REPO_PATH/.git" ]]; then
   echo "  WARN: Knowledge repo not found at ${LOG_REPO_PATH}"; WARN=1
 else
   LOG_MISSING=""
-  for _needed in AGENTS.md CLAUDE.md README.md wiki/schema.md scripts/knowledge.py scripts/build-indexes.sh; do
+  for _needed in AGENTS.md CLAUDE.md README.md wiki/schema.md wiki/research/intake-config.json scripts/knowledge.py scripts/build-indexes.sh; do
     [[ -e "$LOG_REPO_PATH/$_needed" ]] || LOG_MISSING+=" $_needed"
   done
   if [[ "$COLLAB_MODE" == "team" && ! -f "$LOG_REPO_PATH/identities.json" ]]; then

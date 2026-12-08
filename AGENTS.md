@@ -77,6 +77,7 @@ Key commands:
   - `bash scripts/session/health_check.sh`
   - `python3 scripts/validate/validate_repo.py`
   - `python3 scripts/validate/validate_skills.py`
+  - `python3 scripts/validate/validate_intake.py`
   - `python3 scripts/validate/validate_rotation_register.py`
   - `bash scripts/validate/validate_hook_syntax.sh`
 
