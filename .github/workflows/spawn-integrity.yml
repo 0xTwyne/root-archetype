@@ -51,3 +51,25 @@ jobs:
         run: |
           set -euo pipefail
           for t in scripts/hooks/tests/*.sh; do echo "-- $t"; bash "$t"; done
+
+  # Mandatory zero-pip gate: the research-intake skill and its validator are
+  # stdlib-only by contract. No pip install, no third-party imports, no bytecode.
+  research-intake-stdlib:
+    runs-on: ubuntu-latest
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Stdlib test suite (isolated, no site-packages)
+        run: python3 -B -S .claude/skills/research-intake/scripts/tests/run_stdlib_suite.py
+
+      - name: Root validator entrypoint
+        run: python3 -B -S scripts/validate/validate_intake.py
+
+      - name: Stage-2 worker shell syntax
+        run: bash -n .claude/skills/research-intake/scripts/run_stage2_worker.sh

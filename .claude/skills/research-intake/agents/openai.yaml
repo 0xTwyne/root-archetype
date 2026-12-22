@@ -1,0 +1,4 @@
+name: research-intake
+display_name: Research Intake
+short_description: Verify external research against retained source text and turn it into approved, trigger-gated project work.
+default_prompt: Process the provided sources through the research-intake pipeline (quick or full per wiki/research/intake-config.json), verifying claims against retained source text before proposing any work, and file nothing until the Stage-3 plan is approved.

@@ -1,0 +1,152 @@
+{
+  "policy_version": "stage2-quality/v1",
+  "schema_version": 1,
+  "description": "Vendor-neutral Stage-2/2b depth-worker quality policy enforced by scripts/audit_stage2_quality.py. Tiers are abstract (cheap, mid, top); concrete model-to-tier mappings belong in gitignored local/ configuration or a project override passed with --policy, never in this file.",
+  "tiers": ["cheap", "mid", "top"],
+  "allowed_tiers": ["mid", "top"],
+  "rejected_tiers": ["cheap"],
+  "efforts": ["low", "medium", "high", "xhigh", "max"],
+  "allowed_efforts": ["medium", "high", "xhigh", "max"],
+  "rejected_efforts": ["low"],
+  "min_effort_technical_or_multi_source": "high",
+  "min_effort_bounded_single_source": "medium",
+  "min_max_turns": 70,
+  "model_to_tier": {},
+  "unknown_model_policy": "reject",
+  "max_full_papers": 3,
+  "max_full_units": 3,
+  "max_light_reencounters": 3,
+  "reread_required_counts_as_full": true,
+  "read_chunk_chars": 24000,
+  "require_full_read_coverage": 1.0,
+  "max_stage2b_waves": 4,
+  "initial_stage2_wave": 0,
+  "retry": {
+    "same_tier": true,
+    "effort": "same-or-higher",
+    "force_bypass": false
+  },
+  "exit_codes": {
+    "pass": 0,
+    "quality_fail": 1,
+    "input_error": 2,
+    "execution_failure": 3
+  },
+  "exit_code_precedence": [2, 3, 1, 0],
+  "rejected_stop_reasons": ["max_turns", "budget_exhausted", "error", "timeout", "incomplete"],
+  "read_depths": ["FULL", "PARTIAL", "DIGEST"],
+  "verification_states": ["stage1-unverified", "dive-verified", "dive-overturned"],
+  "claim_review_statuses": ["CONFIRMED", "OVERTURNED", "PARTIAL", "NOT-FOUND"],
+  "mechanism_outcomes": ["adopt", "monitor", "covered", "decline"],
+  "covered_requires": ["symbol", "revision", "evidence"],
+  "source_types": ["paper", "blog", "repo"],
+  "skip_admission_phrases": [
+    "did not read",
+    "didn't read",
+    "skipped the section",
+    "skipped the table",
+    "skipped the appendix",
+    "skipped the results",
+    "did not verify",
+    "abstract-only",
+    "only read",
+    "not re-read",
+    "unchecked results",
+    "did not check"
+  ],
+  "depth_budget": {
+    "paper_tier_bytes": [100000, 500000, 1000000],
+    "paper_claims_max": 16,
+    "paper_claims_base": 3,
+    "paper_claims_per_tier": 2,
+    "paper_claims_tables_divisor": 5,
+    "paper_claims_figures_divisor": 8,
+    "paper_bytes_base": 1200,
+    "paper_bytes_per_tier": 500,
+    "paper_bytes_per_table": 80,
+    "paper_bytes_per_figure": 60,
+    "paper_words_base": 180,
+    "paper_words_per_tier": 75,
+    "paper_words_per_table": 12,
+    "paper_words_per_figure": 9,
+    "table_cap": 30,
+    "figure_cap": 20,
+    "nonpaper": [
+      {"max_bytes": 20000, "claims": 2, "bytes": 800, "words": 120},
+      {"max_bytes": 100000, "claims": 3, "bytes": 1200, "words": 180},
+      {"max_bytes": null, "claims": 5, "bytes": 1800, "words": 270}
+    ],
+    "light": {"claims": 0, "bytes": 300, "words": 45}
+  },
+  "anchors": {
+    "abstract_only_min_tier": 2,
+    "abstract_only_head_fraction": 0.1,
+    "require_numeric_agreement": true,
+    "flag_cross_entry_quote_sha256": true,
+    "pdf_custody": "unanchored"
+  },
+  "expansion_skip_reasons": [
+    "already_expanded",
+    "baseline_or_dependency",
+    "duplicate_alias",
+    "unavailable",
+    "outside_authorized_scope",
+    "wave_cap_reached",
+    "concrete_technical_nontransfer"
+  ],
+  "expansion_skip_required_fields": ["skip_reason", "predicate", "expected", "recheck_condition", "evidence_locator"],
+  "forbidden_sole_declines": [
+    "no_port",
+    "wrong_vendor",
+    "vendor_only",
+    "platform_only",
+    "no_native_format_support",
+    "format_only",
+    "no_code",
+    "no_weights",
+    "needs_kernel",
+    "build_cost",
+    "hold",
+    "unsafe_installer",
+    "already_exists_unmapped"
+  ],
+  "unsupported_claim_evidence": {
+    "noise": "noise_evidence",
+    "cost": "cost_evidence"
+  },
+  "waiver_required_fields": [
+    "issue_id",
+    "rule_id",
+    "entry_id",
+    "source_sha256",
+    "scope",
+    "reason_code",
+    "evidence",
+    "excluded_claim_indices",
+    "resolution_predicate",
+    "recheck_condition"
+  ],
+  "waivable_rules": {
+    "DEPTH_CLAIMS_BELOW_MIN": ["short_complete_source"],
+    "FIGURE_REVIEW_MISSING": ["inaccessible_figure"],
+    "PARTIAL_ASSIGNED_FULL": ["approved_narrow_partial"],
+    "EXPANSION_WAVE_CAP": ["wave_cap_reached"],
+    "VERSION_UNRESOLVED": ["evidence_unavailable"],
+    "NEG_ARTIFACT_CONTRADICTION": ["scope_mismatch", "baseline_only", "not_yet_released"],
+    "NEG_NOT_YET_PROMISE": ["not_yet_released"],
+    "NEG_METRIC_CONTRADICTION": ["scope_mismatch", "baseline_only"],
+    "NEG_LICENSE_CONTRADICTION": ["unrelated_license", "scope_mismatch"],
+    "NEG_CAPABILITY_CONTRADICTION": ["scope_mismatch"]
+  },
+  "waiver_constraints": {
+    "DEPTH_CLAIMS_BELOW_MIN": {"requires_paper_tier": 0, "requires_full_read_coverage": 1.0},
+    "VERSION_UNRESOLVED": {"forbids_claim_promotion": true}
+  },
+  "second_reader": {
+    "schema_version": 1,
+    "grouped_by": "claim",
+    "gate": "zero-not-entailed",
+    "require_total_positive": true,
+    "require_counts_sum_equals_total": true
+  }
+}

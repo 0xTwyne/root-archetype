@@ -4,8 +4,21 @@
   "stage1": {
     "auto_literature_expansion": true,
     "max_expansion_candidates": 8,
+    "max_expansion_depth": 2,
+    "contradiction_queries_per_claim": 2,
     "run_contradiction_pass": true,
-    "external_content_quarantine": true
+    "external_content_quarantine": true,
+    "invalid_decline_reasons": [
+      "overlaps_existing_work",
+      "weak_evidence",
+      "training_heavy",
+      "platform_or_vendor_mismatch",
+      "license",
+      "missing_feature_or_plumbing",
+      "build_or_port_cost",
+      "no_reference_code",
+      "no_published_weights"
+    ]
   },
   "stage2": {
     "selection_policy": "accept-all-recommended",
@@ -13,8 +26,18 @@
     "max_waves": 2,
     "auto_expand_surfaced_sources": true,
     "max_surfaced_per_wave": 6,
+    "surfaced_overflow": "typed-skip-with-waiver",
     "require_raw_anchors": true,
     "second_reader_audit": true,
+    "second_reader_gate": "zero-not-entailed",
+    "pdf_custody": "unanchored",
+    "read_chunk_chars": 24000,
+    "max_full_sources_per_worker": 3,
+    "max_light_reencounters_per_worker": 3,
+    "depth_worker_min_tier": "mid",
+    "depth_worker_min_effort": "medium",
+    "require_repo_head_pin": true,
+    "anchor_enforced_from": "",
     "framing_questions": [
       "What project decision could change?",
       "What transfers to our architecture and constraints (and what does not)?",
@@ -25,22 +48,31 @@
     "require_operator_approval": true,
     "require_codebase_grounding": true,
     "require_stop_rules": true,
-    "include_explicit_declines": true
+    "include_explicit_declines": true,
+    "filing_format_version": 2,
+    "require_min_rigor_controls": true,
+    "target_packets_min": 3,
+    "target_packets_max": 5
   },
   "stage4": {
     "auto_create_handoffs": true,
     "handoff_target": "notes/<user>/handoffs/active/",
     "write_wiki_digest": true,
-    "rebuild_indexes_on_close": true
+    "rebuild_indexes_on_close": true,
+    "commit_session_copy": true
   },
   "index": {
     "id_prefix": "intake",
     "index_scope": "wiki",
-    "session_state_file": ".research-session.json"
+    "session_state_file": ".research-session.json",
+    "session_stale_days": 7
   },
   "project_context": {
     "primary_targets": [],
+    "deployment_targets": [],
     "baseline_docs": [],
-    "exclusion_rules": []
+    "exclusion_rules": [],
+    "capabilities_file": "wiki/research/stack_capabilities.yaml",
+    "cross_reference_map": "wiki/research/cross-reference-map.md"
   }
 }

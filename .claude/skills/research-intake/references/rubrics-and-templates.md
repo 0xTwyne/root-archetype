@@ -1,180 +1,199 @@
-# Research Intake — Rubrics, Schemas & Customization Reference
+# Rubrics and templates
 
-Companion reference for `.claude/skills/research-intake/SKILL.md`.
+Companion to `SKILL.md`. Config keys are in `config-reference.md`; index and sidecar schemas are in
+`intake-schema.md`; the filing payload is in `session-and-filing.md`.
 
----
+## 1. Stage-1 rubric (persisted on every entry)
 
-## 1. `intake-config.json` Customization Reference
-
-Seeded into every spawned knowledge repo at `repos/<log_repo>/wiki/research/intake-config.json`.
-
-| Field | Default | Allowed Values / Meaning |
+| Field | Values | Guidance |
 |---|---|---|
-| `mode` | `"full"` | `"full"` (4-stage pipeline) or `"quick"` (single-pass `<=80`-line reference archiver) |
-| `stage1.auto_literature_expansion` | `true` | Automatically surface upstream papers/repos/benchmarks referenced by input sources |
-| `stage1.max_expansion_candidates` | `8` | Maximum expansion entries added during Stage 1 (`0..50`) |
-| `stage1.run_contradiction_pass` | `true` | Cross-check new claims against existing wiki/handoffs for provisional contradictions |
-| `stage1.external_content_quarantine` | `true` | Treat all external text strictly as untrusted data (recommended always `true`) |
-| `stage2.selection_policy` | `"accept-all-recommended"` | `"accept-all-recommended"` (zero-friction default), `"top-k"` (auto-run top `stage2.top_k`), or `"operator-select"` (pause after Stage 1 for manual picks) |
-| `stage2.top_k` | `5` | Number of top-ranked dives to run when `selection_policy == "top-k"` (`1..30`) |
-| `stage2.max_waves` | `2` | Maximum Stage-2 deep-dive waves (`0..4`). Wave 1 dives Stage-1 picks; Wave 2 dives high-signal tangent/upstream sources surfaced in Wave 1. Set `0` to skip Stage 2. |
-| `stage2.auto_expand_surfaced_sources` | `true` | Auto-queue high-signal upstream/tangent sources surfaced in Wave `N` into Wave `N+1` (up to `max_waves`) |
-| `stage2.max_surfaced_per_wave` | `6` | Cap on newly surfaced sources promoted per wave (`0..25`) |
-| `stage2.require_raw_anchors` | `true` | Require exact verbatim raw-text substring anchors verified by `validate_intake.py --check-anchors` |
-| `stage2.second_reader_audit` | `true` | Run an independent cheap/fast entailment check (`YES`/`PARTIAL`/`NO`) over claimed anchors |
-| `stage2.framing_questions` | 3 default questions | Opening framing questions required at the top of every deep-dive report |
-| `stage3.require_operator_approval` | `true` | Require explicit operator approval of `stage3-plan.md` before Stage 4 writes handoffs |
-| `stage3.require_codebase_grounding` | `true` | Verify proposed tasks against existing child-repo code and active handoffs before filing |
-| `stage3.require_stop_rules` | `true` | Require every proposed experimental/probe task to specify a stop-on-answer / stop-on-futility rule |
-| `stage3.include_explicit_declines` | `true` | Record declined items with falsifiable reopen criteria |
-| `stage4.auto_create_handoffs` | `true` | File approved Stage-3 tasks into active handoffs during Stage 4 |
-| `stage4.handoff_target` | `"notes/<user>/handoffs/active/"` | Target directory inside the knowledge repo for newly filed handoffs |
-| `stage4.write_wiki_digest` | `true` | Write a compiled wiki digest (`wiki/research/<date>-intake-<slug>.md`) on Stage-4 completion |
-| `stage4.rebuild_indexes_on_close` | `true` | Run `python3 scripts/knowledge.py index` and `lint` at Stage-4 close |
-| `index.id_prefix` | `"intake"` | Prefix for sequential entry IDs (`<prefix>-NNNN`) |
-| `index.index_scope` | `"wiki"` | `"wiki"` (shared `wiki/research/intake_index.yaml`) or `"user"` (`notes/<user>/research/intake_index.yaml`) |
-| `index.session_state_file` | `".research-session.json"` | Checkpoint file written inside `tmp/intake-<run-slug>/` for resumability |
-| `project_context.primary_targets` | `[]` | Optional list of project architecture/hardware/platform targets to ground Stage-2 transfer analysis (e.g. `["linux-x86_64", "postgres-16"]`) |
-| `project_context.baseline_docs` | `[]` | Optional list of repo-relative baseline/benchmark docs to check before recommending work |
-| `project_context.exclusion_rules` | `[]` | Optional standing project exclusions (e.g. `"commercial-only licenses"`, `"requires >100 GPU-hours pretraining"`) |
+| `novelty` | `high`, `medium`, `low` | Mechanism, result or failure mode not already in the wiki or handoffs. (`duplicate` is legacy-read only; duplicates are never persisted.) |
+| `relevance` | `high`, `medium`, `low`, `none` | Directness to active goals, bottlenecks, child repos and every deployment target. |
+| `credibility` | integer `0..6` | Arithmetic below. Omit for repos/blogs with no empirical claims. |
+| `verdict` | 7-value enum | Below. |
 
----
+**Credibility arithmetic** (clamp to `0..6`): peer-reviewed venue `+2`; published ≤ 12 months ago `+1`,
+> 24 months `−1`; established lab or maintainer `+1`; commercial bias toward the result `−1`; each
+independent corroboration `+1` (max `+2`). Restatements (vendor blogs, press, newsletters) are not
+corroboration.
 
-## 2. Stage-1 Scoring Rubric
+**Verdicts:**
 
-Score each source 1–5 across four dimensions to rank deep-dive priority:
+| Verdict | Meaning |
+|---|---|
+| `new_opportunity` | New, relevant, not covered anywhere. |
+| `worth_investigating` | Relevant; needs a dive before any conclusion. |
+| `adopt_patterns` | Ideas or methods to adopt; no component dependency. |
+| `adopt_component` | A concrete artifact (library, model, dataset) to adopt. |
+| `already_integrated` | Already covered; name where (wiki article, handoff, code path). |
+| `superseded` | In scope but out-competed; **name the successor**. |
+| `not_applicable` | Out of scope. Needs the most justification of any verdict; in-domain but worse is `superseded`, not this. |
 
-- **Relevance (1–5):** Directness to active project goals, bottlenecks, or registered child repos.
-- **Novelty (1–5):** Introduces a mechanism, empirical result, or failure mode not already in `wiki/` or active handoffs.
-- **Feasibility (1–5):** Can be verified or adopted within the project's stack, license, and compute/engineering constraints.
-- **Evidence Quality (1–5):** Reproducible code/benchmarks/ablations (`5`) vs. unverified social post or marketing claim (`1–2`).
+**Dive priority** (ranking only, not persisted): score relevance, novelty, feasibility and evidence
+quality 1–5 each. Recommend a dive when relevance ≥ 3 and the other three sum to ≥ 9, or whenever the
+operator flagged the source.
 
-Recommend a Stage-2 deep dive when `relevance >= 3` and `(novelty + feasibility + evidence_quality) >= 9`, or whenever the user explicitly flagged the source.
+**Decline completeness.** Every entry with relevance ≥ `medium` or verdict `adopt_patterns` is either
+recommended for a dive or declined with an entry-specific reason. A silent drop is a defect. The
+reasons in `stage1.invalid_decline_reasons` are invalid as a sole reason (overlap with existing work,
+weak evidence, training-heavy, platform/vendor mismatch, license, missing feature or plumbing,
+build/port cost, no reference code, no published weights). Unwritten code is a task, not a blocker.
+Only `project_context.exclusion_rules` are standing declines.
 
----
-
-## 3. `intake_index.yaml` Entry Schema (Flat-YAML Compatible)
-
-Every entry under `entries:` must use flat scalar values or inline `[...]` lists so `scripts/knowledge.py`'s stdlib parser and `scripts/validate/validate_intake.py` read it cleanly:
-
-```yaml
-entries:
-  - id: intake-0001
-    title: "Concise Title of Paper or Repo"
-    source: "https://example.org/paper"
-    date: "2026-12-08"
-    categories: [architecture, research]
-    discovered_via: user
-    parent_id: ""
-    veracity: dive-verified
-    status: spike-planned
-    disposition: filed
-    deep_dive: "wiki/research/deep-dives/2026-12-08-batch/w1-topic.md"
-    handoffs_updated: [notes/alice/handoffs/active/2026-12-08_topic.md]
-```
-
-Allowed enum values (validated by `scripts/validate/validate_intake.py`):
-- `discovered_via`: `user`, `expansion`, `dive-expansion`
-- `veracity`: `stage1-unverified`, `dive-verified`, `dive-overturned`, `quick`
-- `status`: `reference`, `spike-planned`, `monitor`, `adopted`, `rejected`
-- `disposition`: `pending`, `filed`, `monitor`, `declined`, `knowledge-only`, `reference`
-
----
-
-## 4. Raw Anchor Manifest Format (`tmp/intake-<slug>/anchors.json`)
-
-Checked by `python3 scripts/validate/validate_intake.py --check-anchors tmp/intake-<slug>/anchors.json`:
-
-```json
-{
-  "schema_version": 1,
-  "run_slug": "2026-12-08-batch",
-  "anchors": [
-    {
-      "entry_id": "intake-0001",
-      "claim": "Method X reduces p95 latency by 22% on benchmark Y.",
-      "verdict": "CONFIRMED",
-      "raw_file": "tmp/intake-2026-12-08-batch/raw/intake-0001.txt",
-      "raw_sha256": "<64-char hex sha256 of raw_file>",
-      "locator": "Section 4.2, Table 2",
-      "quote": "verbatim substring copied directly from raw_file"
-    }
-  ]
-}
-```
-
-Allowed `verdict` values: `CONFIRMED`, `PARTIAL`, `OVERTURNED`, `NOT-FOUND-IN-SOURCE`.
-For `NOT-FOUND-IN-SOURCE`, `quote` may be empty (`""`); for all other verdicts, `quote` must appear verbatim inside `raw_file` (normalized whitespace match allowed only if exact match fails? No — exact substring match is enforced fail-closed).
-
----
-
-## 5. Stage-3 Filing Payload (`stage3-plan.md`)
-
-Every `stage3-plan.md` must include a `## Stage-3 filing payload` section with a fenced `json` block:
+## 2. Stage-1 report
 
 ```markdown
-## Stage-3 filing payload
-```json
-{
-  "format_version": 1,
-  "run_slug": "2026-12-08-batch",
-  "proposed_tasks": [
-    {
-      "id": "TASK-ID-1",
-      "packet": "P1",
-      "target_handoff": "notes/<user>/handoffs/active/2026-12-08_topic.md",
-      "task_text": "- [ ] **TASK-ID-1** Run bounded spike comparing Method X vs baseline.",
-      "done_when": "Paired benchmark receipt filed with GO/DROP decision.",
-      "gate": "none",
-      "stop_rule": "Stop on answer once 95% CI excludes 1.0x; stop on futility if delta < 3%."
-    }
-  ],
-  "monitors": ["M1: Watch upstream repo for v2 release"],
-  "declines": ["K1: Method Z declined (requires >100 GPU-h pretraining)"],
-  "entry_updates": [
-    {
-      "id": "intake-0001",
-      "status": "spike-planned",
-      "disposition": "filed",
-      "handoffs_updated": ["notes/<user>/handoffs/active/2026-12-08_topic.md"]
-    }
-  ],
-  "steering_reconciliation": []
-}
-```
+## Research Intake Report — Stage 1 — {YYYY-MM-DD} ({run-slug})
+
+### Processed entries
+| ID | Title | Type | Novelty | Relevance | Cred. | Verdict | Custody | Notes |
+
+### Literature expansion
+{N} added (depth ≤ {max_expansion_depth}, cap {max_expansion_candidates}). Refused: {seed → reason} ...
+
+### Cheap contradiction pass (provisional; for dive priority only)
+| ID | Claim | Query | Finding | Independent or restatement |
+
+### Recommended deep dives (ranked)
+1. {ID} — {why; framing question it answers}
+
+### Preliminary actionables [ALL UNVERIFIED — hypotheses, not commitments]
+| Row | Entry | Hypothesis (no numbers from unverified entries) |
+
+### Explicit declines
+| ID | Entry-specific reason |
+
+### Steering ledger
+{N} rows recorded verbatim; {M} pending disposition.
 ```
 
----
+The report is written by reading back from the index, not from memory.
 
-## 6. Stage-4 Wiki Digest Template (`wiki/research/<YYYY-MM-DD>-intake-<slug>.md`)
+## 3. Dive report (`deep-dives/<run-slug>/w<k>-<cluster>.md`)
 
 ```markdown
 ---
-title: Research Intake Digest — <YYYY-MM-DD> (<Topic>)
+title: Deep dive — {cluster} ({run-slug})
 category: research
-scope: [<log_repo_name>]
+scope: [{log_repo_name}]
 tags: [research]
 sources:
-  - repos/<log_repo_name>/wiki/research/deep-dives/<run-slug>/stage3-plan.md
-created: <YYYY-MM-DD>
-updated: <YYYY-MM-DD>
+  - {source URL per entry}
+created: {YYYY-MM-DD}
+updated: {YYYY-MM-DD}
 confidence: verified
 ---
 
-# Research Intake Digest — <YYYY-MM-DD> (<Topic>)
+# Deep dive — {cluster}
 
-> One-sentence synthesis of the batch and key decisions taken.
+<!-- ENTRY: {id} -->
+## {id} — {title}
+
+**Framing questions:** {the configured questions, answered briefly}
+**Read depth:** FULL | PARTIAL (not read: ...) · **Custody:** anchored · **Revision:** {source_revision}
+
+### Claim verification
+| # | Claim | Verdict | Locator | Anchor (quarantined excerpt or quote hash) |
+
+### Adversarial pass
+{replications, failed reproductions, contested baselines; independent vs restatement}
+
+### Derived-actionables ledger
+| Row | Action (draft task) | Proposed owner | Disposition (proposed / declined + reason) |
+
+### Dive-surfaced sources
+| Candidate | Why it matters | Recommendation (ingest-and-dive / decline + reason) |
+
+Artifact audit: clean
+```
+
+## 4. Operator brief (`deep-dives/<run-slug>/operator-brief.md`)
+
+- Top decisions (3–5 lines), packet list with postures, and sub-agent count per tier.
+- Gate status: quality receipt (exit, SHA), second reader (`total`, `entailed`, `partial`,
+  `not_entailed` — must be 0), close-out gate closed (yes/no), payload validation (exit).
+- Steering reconciliation: every row with its disposition and plan ref or reason.
+- Declines and monitors with their triggers.
+- What approval authorizes: exactly the plan's named edits, nothing else.
+
+## 5. Handoff stub (from `templates/handoff-template.md`)
+
+```markdown
+# {Technique Name}
+
+**Status**: stub
+**Created**: {YYYY-MM-DD} (via research intake, operator-approved {plan date})
+**Categories**: {cat1}, {cat2}
+**Owner**: {owning user or role}
+
+## Track: {track name}
+
+### Backlog
+- [ ] **{TASK-ID}** [{class}] {task text}
+  · done when: {condition}
+  · gate: {IDs or none}
+
+## Objective
+{the project decision this serves}
+
+## Research Context
+| Intake | Title | Relevance | Verdict | Anchored claims used |
+
+## Open Questions
+
+## Notes
+```
+
+Each new handoff gets exactly one index entry; after filing, `python3 scripts/knowledge.py index`
+regenerates `notes/handoffs/INDEX.md` and `python3 scripts/knowledge.py lint` must report no orphan.
+
+## 6. Wiki digest (`wiki/research/<YYYY-MM-DD>-intake-<run-slug>.md`)
+
+```markdown
+---
+title: Research Intake Digest — {YYYY-MM-DD} ({Topic})
+category: research
+scope: [{log_repo_name}]
+tags: [research]
+sources:
+  - repos/{log_repo_name}/wiki/research/deep-dives/{run-slug}/stage3-plan.md
+created: {YYYY-MM-DD}
+updated: {YYYY-MM-DD}
+confidence: verified
+---
+
+# Research Intake Digest — {YYYY-MM-DD} ({Topic})
+
+> One-sentence synthesis of the batch and the decisions taken.
 
 ## Key Facts
-- Ingested `<N>` entries (`<id_start>..<id_end>`), `<W>` Stage-2 waves, `<A>` raw-anchored claims verified.
-- Filed `<T>` action items, `<M>` passive monitors, and `<K>` explicit declines.
+- Ingested {N} entries ({first}..{last}), {W} Stage-2 waves, {A} anchored claims verified.
+- Filed {T} tasks, {M} monitors, {K} declines.
 
 ## Top Decisions & Actionables
-- **`TASK-ID-1`**: concise summary + link to target handoff.
+- **{TASK-ID}**: summary + link to owner handoff.
 
 ## Monitors & Declines
-- **M1 / K1**: concise rationale + reopen trigger.
+- **{M1 / K1}**: rationale + reopen trigger (no IDs in decline reopen text).
 
 ## Sources
-- [Stage-3 Plan](deep-dives/<run-slug>/stage3-plan.md)
+- [Stage-3 Plan](deep-dives/{run-slug}/stage3-plan.md)
+```
+
+Dive-ledger fields are rendered separately by
+`python3 .claude/skills/research-intake/scripts/intake_dive_digests.py` into
+`wiki/research/deep-dives/intake-digests/`.
+
+## 7. Stage-4 report
+
+```markdown
+## Research Intake — Stage 4 — {YYYY-MM-DD} ({run-slug})
+- Files changed: {list}; only own files staged.
+- Checkbox flips / new tasks: {per owner: +N new, M refined, K ticked}.
+- New handoffs: {paths}, each with one index entry.
+- Entries updated: {IDs → integration_disposition}.
+- Declines / monitors recorded: {count}.
+- Validation: validate_intake.py {exit}; knowledge.py index {exit}; lint {exit}; digests --check {exit}.
+- Durable records: {deep-dives/<run-slug>/ files committed}; session reconciled: {true/false}.
+- Dive files reaching the wiki: {all / missing: ...}.
 ```
