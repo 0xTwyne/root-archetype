@@ -221,6 +221,24 @@ def _parse_simple_yaml_list(path: Path) -> list[dict[str, Any]]:
     """Parse a flat YAML list of dicts (intake_index.yaml) using stdlib only."""
     if not path.is_file():
         return []
+    raw_text = path.read_text(encoding="utf-8")
+    if raw_text.lstrip().startswith(("{", "[")):
+        def unique_object(pairs):
+            value = {}
+            for key, item in pairs:
+                if key in value:
+                    raise ValueError(f"duplicate intake JSON key: {key}")
+                value[key] = item
+            return value
+
+        def reject_constant(value):
+            raise ValueError(f"invalid intake JSON constant: {value}")
+
+        data = json.loads(raw_text, object_pairs_hook=unique_object, parse_constant=reject_constant)
+        entries = data.get("entries") if isinstance(data, dict) else data
+        if not isinstance(entries, list) or not all(isinstance(item, dict) for item in entries):
+            raise ValueError("intake JSON must be a list of objects or an entries envelope")
+        return entries
     entries: list[dict[str, Any]] = []
     cur: dict[str, Any] | None = None
     for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
@@ -480,7 +498,7 @@ def _build_wiki_index(root: Path, know: Path) -> str:
             continue
         rel = f.relative_to(wiki_dir).as_posix()
         # Skip raw research deep-dives from compiled wiki index
-        if rel.startswith("research/deep-dives/"):
+        if rel.startswith("research/deep-dives/") and not rel.startswith("research/deep-dives/intake-digests/"):
             continue
         text = f.read_text(encoding="utf-8", errors="replace")
         fm, _ = _parse_frontmatter(text)
@@ -661,7 +679,7 @@ def cmd_query(know: Path, query: str, category: str | None, max_results: int, hu
             if f.name in SKIP_WIKI_FILES:
                 continue
             rel = f.relative_to(wiki_dir).as_posix()
-            if rel.startswith("research/deep-dives/"):
+            if rel.startswith("research/deep-dives/") and not rel.startswith("research/deep-dives/intake-digests/"):
                 continue
             text = f.read_text(encoding="utf-8", errors="replace")
             fm, body = _parse_frontmatter(text)
@@ -889,6 +907,24 @@ def cmd_sources(know: Path, full: bool, since_str: str | None, user_filter: str 
                     "modified": datetime.fromtimestamp(mtime, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                     "title": _first_h1(text, md.stem),
                 })
+
+    digest_dir = know / "wiki/research/deep-dives/intake-digests"
+    if digest_dir.is_dir() and not user_filter:
+        for md in sorted(digest_dir.rglob("*.md")):
+            if md.name in SKIP_NOTE_FILES or md.resolve() in seen:
+                continue
+            seen.add(md.resolve())
+            mtime = md.stat().st_mtime
+            if mtime <= since_ts:
+                continue
+            text = md.read_text(encoding="utf-8", errors="replace")
+            sources.append({
+                "path": md.relative_to(know).as_posix(),
+                "user": "shared",
+                "type": "research-digest",
+                "modified": datetime.fromtimestamp(mtime, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "title": _first_h1(text, md.stem),
+            })
 
     if touch:
         ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

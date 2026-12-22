@@ -1,5 +1,14 @@
 # Research intake index — one flat entry per ingested source.
 # Written by the research-intake skill; validated by scripts/validate/validate_intake.py;
-# queried by scripts/knowledge.py (stdlib flat YAML parser — keep inline [lists] & scalar values).
-# Lives in the knowledge repo alongside wiki/research/intake-config.json and deep-dives/.
+# queried by scripts/knowledge.py (stdlib flat YAML parser).
+#
+# Rules (see .claude/skills/research-intake/references/intake-schema.md):
+#   - FLAT ONLY: scalar values and inline [a, b] lists (no commas inside list items),
+#     no nested maps, no block scalars. Nested per-claim data lives in committed
+#     wiki/research/deep-dives/<run-slug>/dive-ledger.json; this file keeps pointers.
+#   - APPEND AS TEXT. Never load-and-redump this file with a YAML library: a round-trip
+#     strips these comments and reflows every entry, destroying review diffs and blame.
+#   - Dates are QUOTED strings: date: '2026-01-31'.
+#   - IDs are stable: never renumber, never reuse; merges are declared with merged_ids.
+#   - Every entry is locatable: non-empty source, or arxiv_id, or locator_note.
 entries: []

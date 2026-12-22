@@ -249,6 +249,94 @@ for badcase in \
     || bad "validate_intake.py did not reject: $badcase"
 done
 
+# --- Hardened research-intake: shipped surface, new defaults, v2 plans, leakage ---
+[[ -f "$KNOW/wiki/research/intake_index.yaml" ]] \
+  && ok "spawned knowledge repo ships wiki/research/intake_index.yaml" \
+  || bad "missing wiki/research/intake_index.yaml"
+for f in stack_capabilities.yaml cross-reference-map.md; do
+  [[ -f "$KNOW/wiki/research/$f" ]] \
+    && ok "spawned knowledge repo ships wiki/research/$f" \
+    || bad "missing wiki/research/$f"
+done
+jq -e '.stage1.external_content_quarantine==true and .stage2.pdf_custody=="unanchored" and .stage2.second_reader_gate=="zero-not-entailed" and .stage3.filing_format_version==2' "$ICFG" >/dev/null 2>&1 \
+  && ok "intake-config.json carries hardened defaults (quarantine, pdf_custody, second_reader_gate, filing v2)" \
+  || bad "intake-config.json missing hardened additive defaults"
+
+RISK=".claude/skills/research-intake"
+missing=""
+for f in SKILL.md agents/openai.yaml \
+  references/config-reference.md references/failure-modes.md references/fetch-and-provenance.md \
+  references/intake-schema.md references/rubrics-and-templates.md references/session-and-filing.md \
+  references/stage2-worker-contract.md references/stage3-action-distillation.md references/policy.json \
+  scripts/validate_intake.py scripts/audit_stage2_quality.py scripts/run_sc76_audit.py \
+  scripts/fetch_sources.py scripts/dive_preflight.py scripts/run_stage2_worker.sh \
+  scripts/intake_dive_digests.py scripts/resolve_intake_id.py scripts/at_risk_list.py; do
+  [[ -f "$RISK/$f" ]] || missing="$missing $f"
+done
+ls "$RISK"/scripts/_intake/*.py >/dev/null 2>&1 || missing="$missing scripts/_intake/*.py"
+[[ -z "$missing" ]] \
+  && ok "spawned project ships the self-contained research-intake skill tree" \
+  || bad "research-intake skill tree incomplete in spawned project" "missing:$missing"
+
+# Quarantine=false and boolean schema_version must be rejected
+python3 - "$IFX" "$ICFG" <<'PY'
+import copy, json, sys
+from pathlib import Path
+d = Path(sys.argv[1]); cfg = json.loads(Path(sys.argv[2]).read_text())
+q = copy.deepcopy(cfg); q["stage1"]["external_content_quarantine"] = False
+(d / "bad_quarantine.json").write_text(json.dumps(q))
+s = copy.deepcopy(cfg); s["schema_version"] = True
+(d / "bad_schema_bool.json").write_text(json.dumps(s))
+PY
+for c in bad_quarantine bad_schema_bool; do
+  python3 -B "$IVAL" --config "$IFX/$c.json" >/dev/null 2>&1
+  [[ $? -eq 1 ]] && ok "validate_intake.py rejects $c" || bad "validate_intake.py did not reject $c"
+done
+
+# Valid and invalid format_version: 2 Stage-3 plans
+python3 - "$IFX" <<'PY'
+import json, sys
+from pathlib import Path
+d = Path(sys.argv[1])
+steer = {"seq": 1, "stage": 1, "ts": "2026-01-31T10:14:00Z", "verbatim": "keep this decline-only",
+         "disposition": "context-only", "plan_ref": None, "reason": "operator context, nothing to file"}
+act = {"ledger_id": "RI-1", "source": "https://example.org/fast-cache", "action": "Reproduce the cache claim"}
+term = "decline: no consumer exists in this project"
+def plan(f):
+    return ("# Stage 3 Plan\n\n## Complete recommendation mapping\n\n"
+            "| Ledger row | Source or review | Retained recommendation | Terminal plan mapping |\n|---|---|---|---|\n"
+            f"| RI-1 | {act['source']} | {act['action']} | {term} |\n\n"
+            "## Stage-3 filing payload\n```json\n" + json.dumps(f, indent=1) + "\n```\n")
+good = {"format_version": 2, "entry_updates": [], "opportunity_reviews": {},
+  "opportunity_scan": [{"scan_id": "SCAN-1", "source_ref": "sec 4.2", "implementation_ref": "none",
+     "mechanism": "cache", "consumer": "none", "application": "n/a", "disposition": "declined",
+     "ledger_ids": ["RI-1"], "basis": "no consumer"}],
+  "actionable_additions": [], "steering_reconciliation": [steer],
+  "outcome_reviews": {"RI-1": {"required_outcome": "none required", "review_status": "closed-with-basis",
+     "review_basis": "no consumer in this project", "task_refs": []}},
+  "proposed_tasks": []}
+(d / "v2-sess.json").write_text(json.dumps({"stage": "stage3", "steering_ledger": [steer], "actionable_ledger": [act]}))
+(d / "v2-plan.md").write_text(plan(good))
+(d / "v2-bad-steer.md").write_text(plan(dict(good, steering_reconciliation=[])))
+extra = json.loads(json.dumps(good)); extra["outcome_reviews"]["RI-EXTRA"] = extra["outcome_reviews"]["RI-1"]
+(d / "v2-bad-outcome.md").write_text(plan(extra))
+PY
+python3 -B "$IVAL" --plan-file "$IFX/v2-plan.md" --session-file "$IFX/v2-sess.json" >/dev/null 2>&1 \
+  && ok "validate_intake.py accepts valid format_version 2 plan + session" \
+  || bad "validate_intake.py rejected valid v2 plan"
+for p in v2-bad-steer v2-bad-outcome; do
+  python3 -B "$IVAL" --plan-file "$IFX/$p.md" --session-file "$IFX/v2-sess.json" >/dev/null 2>&1
+  [[ $? -eq 1 ]] && ok "validate_intake.py rejects invalid v2 plan ($p)" || bad "validate_intake.py did not reject $p"
+done
+
+# Project-agnosticism: no archetype-author environment leaks into shipped intake surface
+leak_pat='EPYC|MI210|gfx90a|raid0|vidya|pestopoppa|COLAB'
+leaks="$(grep -rIniE "$leak_pat" "$RISK" "$KNOW/wiki/research" --exclude-dir=__pycache__ 2>/dev/null | head -5)"
+tleaks="$(grep -rIniE "$leak_pat" "$ARCHETYPE_DIR/templates/log-repo/wiki/research" "$ARCHETYPE_DIR/.claude/skills/research-intake" --exclude-dir=__pycache__ 2>/dev/null | head -5)"
+[[ -z "$leaks$tleaks" ]] \
+  && ok "research-intake skill and wiki/research templates are project-agnostic (no leakage strings)" \
+  || bad "environment-specific strings leaked into research-intake surface" "$leaks$tleaks"
+
 # --- Knowledge CLI + checkpoint + analyzer ---
 if bash scripts/build-indexes.sh >/dev/null 2>&1; then ok "build-indexes.sh on empty project"
 else bad "build-indexes.sh on empty project"; fi
@@ -308,6 +396,23 @@ fi
 bash scripts/utils/push-logs.sh >/dev/null 2>&1 || true
 [[ -z "$(git -C "$KNOW" status --porcelain)" ]] \
   && ok "push-logs.sh leaves knowledge repo clean" || bad "knowledge repo left dirty"
+
+# Generated intake digest must be discoverable by index/query/sources
+DIG="$KNOW/wiki/research/deep-dives/intake-digests"
+cp "$IFX/good_idx.yaml" "$IFX/digest_idx.yaml"
+if python3 -B -S "$RISK/scripts/intake_dive_digests.py" --index "$IFX/digest_idx.yaml" --root "$IFX" --out "$DIG" >/dev/null 2>&1 \
+   && ls "$DIG"/*.md >/dev/null 2>&1; then
+  ok "intake_dive_digests.py emits a wiki digest"
+  python3 scripts/knowledge.py index >/dev/null 2>&1 && grep -rq "intake-digests" "$KNOW/wiki/INDEX.md" \
+    && ok "knowledge.py index discovers the intake digest" || bad "knowledge.py index missed the intake digest"
+  python3 scripts/knowledge.py query "Fast Cache Paper" --human 2>/dev/null | grep -qi "digest\|Fast Cache" \
+    && ok "knowledge.py query finds the intake digest" || bad "knowledge.py query missed the intake digest"
+  python3 scripts/knowledge.py sources --full 2>/dev/null | jq -e '[.sources[]|select(.type=="research-digest")]|length>=1' >/dev/null 2>&1 \
+    && ok "knowledge.py sources lists the intake digest" || bad "knowledge.py sources missed the intake digest"
+else
+  bad "intake_dive_digests.py failed to emit a digest"
+fi
+rm -rf "$DIG"
 
 # Knowledge repo ships its own bloat/secret pre-commit hook
 [[ -x "$KNOW/.githooks/pre-commit" ]] \

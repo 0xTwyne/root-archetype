@@ -1,0 +1,37 @@
+# Capability inventory — ground every "we have / do not have X" claim here.
+# Read by the research-intake Stage-2 quality gate (audit_stage2_quality.py) for
+# negative-capability checks, and snapshotted beside each quality-report.json.
+#
+# FLAT YAML ONLY (stdlib parsers): top-level scalars plus a list of flat mappings
+# with scalar values and inline [a, b] lists. No nested maps, no block scalars.
+#
+# Field guide for each capability record:
+#   id               unique kebab-case id
+#   modality         text | vision | audio | speech | multimodal | data | infra | other
+#   state            supported | experimental | partial | planned | absent
+#   consumer         the subsystem or handoff that uses it
+#   repo             registered child repo name (directory under repos/)
+#   path             repo-relative path of the config or module that proves it
+#   symbol_or_config symbol, flag or config key that must exist at path
+#   revision         sha7 (or longer) the claim was checked at
+#   source_sha256    optional whole-file digest of path at revision
+#   limits           inline list of known limits
+#   keywords         inline list of search terms used by negative-claim checks
+#
+# Example (keep commented until real):
+# capabilities:
+#   - id: example-capability
+#     modality: text
+#     state: supported
+#     consumer: example-consumer
+#     repo: example-repo
+#     path: src/example/module.py
+#     symbol_or_config: ExampleClass
+#     revision: ''
+#     source_sha256: ''
+#     limits: []
+#     keywords: [example]
+schema_version: 1
+checked_at: ''
+consumer_revisions: []
+capabilities: []
