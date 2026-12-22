@@ -183,7 +183,7 @@ launcher = ('import runpy,socket,sys; '
     'sys.path.insert(0,sys.argv[1]); target=sys.argv[2]; sys.argv=sys.argv[2:]; '
     'runpy.run_path(target,run_name="__main__")')
 def run(script, *args, expected=0):
-    result = subprocess.run(['nice','-n','19','taskset','-c','24-35',sys.executable,'-B','-S','-c',launcher,
+    result = subprocess.run([sys.executable,'-B','-S','-c',launcher,
         str(scripts), str(scripts / script), *map(str,args)], cwd=pathlib.Path.cwd(), env=env,
         capture_output=True, text=True, timeout=30)
     if result.returncode != expected:

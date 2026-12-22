@@ -22,7 +22,7 @@ sys.path.insert(0, str(SCRIPTS))
 
 from _intake import canonical, formats, html_sidecar, machine_anchor, raw_anchor_store
 
-PIN = ["nice", "-n", "19", "taskset", "-c", "24-35"]
+PIN: list[str] = []
 URL = "https://example.test/article"
 STAMP = "2026-01-02T03:04:05Z"
 
